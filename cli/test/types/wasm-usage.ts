@@ -8,6 +8,11 @@ import { load, type LoadOptions } from '@acme/hello-zig-wasm32-wasi/load'
 import wasm from '@acme/hello-zig-wasm32-wasi/wasm'
 import { load as loadThreaded } from '@acme/hello-zig-wasm32-wasi-threads/load'
 import threadsWasm from '@acme/hello-zig-wasm32-wasi-threads/wasm'
+// The same through the main package, which re-exports them (1.16): what an
+// app installed with pnpm imports.
+import viaMain, { load as loadViaMain } from '@acme/hello-zig/wasm32-wasi'
+import { load as loadThreadedViaMain, type LoadOptions as ThreadedOptions } from '@acme/hello-zig/wasm32-wasi-threads/load'
+import threadsWasmViaMain from '@acme/hello-zig/wasm32-wasi-threads/wasm'
 
 // The browser entry: an instance made on import, and load().
 export const sum: number = addon.sum(2, 3)
@@ -50,3 +55,13 @@ export async function threaded(): Promise<number> {
 
 // '<package>/worker' is an entry point of its own: a module with no exports.
 export type ThreadModule = typeof import('@acme/hello-zig-wasm32-wasi-threads/worker')
+export type ThreadModuleViaMain = typeof import('@acme/hello-zig/wasm32-wasi-threads/worker')
+
+export async function throughTheMainPackage(): Promise<number> {
+  const options: ThreadedOptions = { wasm: new URL(threadsWasmViaMain, import.meta.url), worker: './addon-thread.js' }
+  const threaded = await loadThreadedViaMain(options)
+  const single = await loadViaMain()
+  // @ts-expect-error the single-threaded build starts no workers
+  await loadViaMain({ worker: './addon-thread.js' })
+  return viaMain.sum(1, 2) + single.sum(3, 4) + (await threaded.fib(10))
+}

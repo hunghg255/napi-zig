@@ -321,37 +321,53 @@ them a wasm package also exports (1.15, experimental):
 
 and the threaded `load()` takes `worker`, the URL of that bundle
 (`onCreateWorker`, a function returning a `Worker`, still overrides it).
-
-From 1.16 these come with TypeScript declarations (experimental, as the
-exports): each export has a `types` condition, and the browser entry a
-`.d.mts` next to it, which TypeScript finds with a bundler's module
-resolution (`"moduleResolution": "bundler"`). `<wasm package>/load`
-declares `load(options?: LoadOptions): Promise<Addon>`, where `Addon` is
-the addon as its generated `.d.ts` describes it (the package carries the
-declarations of its own build, `<name>.<target>.d.mts`) and `LoadOptions`
-lists `wasm`, `wasi`, `context` and, threaded, `worker`, `onCreateWorker`,
-`reuseWorker` and `memory`; `<wasm package>/wasm` a `string` (the URL an
-asset loader gives); `<wasm package>/worker` a module without exports. They
-need the DOM's types (`Response`, `Worker`) and `@emnapi/runtime`'s (a
-dependency of the package), not Node.js's.
 With the main package `<package>`, the wasm package is
-`<package>-wasm32-wasi` or `<package>-wasm32-wasi-threads` (with pnpm, add
-it as a dependency of your own to import it).
+`<package>-wasm32-wasi` or `<package>-wasm32-wasi-threads`.
+
+**Through the main package** (1.16, experimental). pnpm (and other strict
+package managers) lets an app import only its own dependencies, and the
+wasm package is a dependency of the main package, not of the app. So the
+main package re-exports it: `<package>/<target>/load`, `/wasm` and
+`/worker` (`my-addon/wasm32-wasi-threads/load`, ...) are the exports
+above, and `<package>/<target>` is that flavour's browser entry (for
+browsers and bundlers only; `<package>` itself loads the flavour
+`browser.mjs` points at). They work with every package manager, so the
+setups below use them. `napi-zig artifacts` writes them to `wasm/<target>/`
+in the main package (one-line modules that import the wasm package, with
+their declarations), adds them to its `exports` map where missing (an
+`exports` that is not a map of subpaths is left alone: the files are
+reachable by path) and `wasm` to its `files`; `--clean` drops those of a
+target no longer listed. Bundlers resolve an import from the real path of
+the file it is in, which for these is inside the main package, where pnpm
+links the wasm package. Tested in a pnpm (isolated) `node_modules` layout,
+in which the apps could not import the wasm packages themselves.
+
+**TypeScript** (1.16, experimental, as the exports). Each export above has
+a `types` condition, and each browser entry a `.d.mts` next to it, which
+TypeScript finds with a bundler's module resolution (`"moduleResolution":
+"bundler"`). `load` is `load(options?: LoadOptions): Promise<Addon>`,
+where `Addon` is the addon as its generated `.d.ts` describes it (the wasm
+package carries the declarations of its own build, `<name>.<target>.d.mts`)
+and `LoadOptions` lists `wasm`, `wasi`, `context` and, threaded, `worker`,
+`onCreateWorker`, `reuseWorker` and `memory`; `/wasm` is a `string` (the
+URL an asset loader gives); `/worker` a module without exports. They need
+the DOM's types (`Response`, `Worker`) and `@emnapi/runtime`'s (a
+dependency of the wasm package), not Node.js's.
 
 | Bundler | Setup (tested in `tests/bundlers/`) |
 | --- | --- |
 | Vite | `import addon from '<package>'`; threaded: `worker: { format: 'es' }` in `vite.config.js` (the thread worker imports emnapi, and the entry uses top-level await), and the COOP/COEP headers in `server.headers` / `preview.headers` |
 | webpack 5 | `import addon from '<package>'`; nothing to configure |
-| Rollup | `@rollup/plugin-node-resolve`, and `@rollup/plugin-url` (`include: ['**/*.wasm'], limit: 0`) for `import wasm from '<wasm package>/wasm'`; `load({ wasm: new URL(wasm, import.meta.url) })` from `<wasm package>/load`; threaded: `<wasm package>/worker` as another `input` and `worker: new URL('./<its name>.js', import.meta.url)` |
-| esbuild | `loader: { '.wasm': 'file' }`, `format: 'esm'`, then as with Rollup; threaded: `{ in: '<wasm package>/worker', out: 'addon-thread' }` among `entryPoints` |
+| Rollup | `@rollup/plugin-node-resolve`, and `@rollup/plugin-url` (`include: ['**/*.wasm'], limit: 0`) for `import wasm from '<package>/<target>/wasm'`; `load({ wasm: new URL(wasm, import.meta.url) })` from `<package>/<target>/load`; threaded: `<package>/<target>/worker` as another `input` and `worker: new URL('./<its name>.js', import.meta.url)` |
+| esbuild | `loader: { '.wasm': 'file' }`, `format: 'esm'`, then as with Rollup; threaded: `{ in: '<package>/<target>/worker', out: 'addon-thread' }` among `entryPoints` |
 
 For example, the worker of a threaded app built with esbuild:
 
 ```js
-// esbuild app-worker.js addon-thread=my-addon-wasm32-wasi-threads/worker \
+// esbuild app-worker.js addon-thread=my-addon/wasm32-wasi-threads/worker \
 //   --bundle --format=esm --loader:.wasm=file --outdir=dist
-import { load } from 'my-addon-wasm32-wasi-threads/load'
-import wasm from 'my-addon-wasm32-wasi-threads/wasm'
+import { load } from 'my-addon/wasm32-wasi-threads/load'
+import wasm from 'my-addon/wasm32-wasi-threads/wasm'
 
 const addon = await load({
   wasm: new URL(wasm, import.meta.url),

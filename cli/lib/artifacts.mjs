@@ -2,7 +2,16 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync,
 import { join, resolve } from 'node:path'
 import { loadProject } from './project.mjs'
 import { binaryName, findTarget } from './targets.mjs'
-import { EMNAPI_DEPENDENCIES, EMNAPI_THREADS_DEPENDENCIES, addonTypesName, wasmLoaderFiles, wasmPackageEntries } from './wasm.mjs'
+import {
+  EMNAPI_DEPENDENCIES,
+  EMNAPI_THREADS_DEPENDENCIES,
+  MAIN_WASM_DIR,
+  addonTypesName,
+  mainWasmExports,
+  mainWasmFiles,
+  wasmLoaderFiles,
+  wasmPackageEntries,
+} from './wasm.mjs'
 
 /** The npm package that carries the binary of one target. */
 export function platformPackageName(pkg, id) {
@@ -100,6 +109,10 @@ export function artifacts(options) {
     // (Generated afresh: they only depend on the project.)
     if (target.wasm) {
       for (const [name, text] of Object.entries(wasmLoaderFiles(project, target))) writeFileSync(join(dir, name), text)
+      // And the main package's re-exports of them (1.16).
+      const reexports = join(project.dir, MAIN_WASM_DIR, id)
+      mkdirSync(reexports, { recursive: true })
+      for (const [name, text] of Object.entries(mainWasmFiles(platformPackageName(pkg, id), target))) writeFileSync(join(reexports, name), text)
     }
     created.push(dir)
   }
@@ -115,7 +128,10 @@ export function artifacts(options) {
       delete pkg.optionalDependencies[platformPackageName(pkg, id)]
     }
   }
+  const exportsAdded = addMainWasmExports(pkg, targets.map(findTarget).filter((target) => target.wasm))
+  if (options.clean) removeMainWasmExports(project, stale)
   writeFileSync(project.packagePath, JSON.stringify(pkg, null, 2) + '\n')
+  if (exportsAdded.length) console.log(`napi-zig: package.json now exports ${exportsAdded.join(', ')}`)
   const browser = updateBrowserEntry(project)
   if (browser) console.log(`napi-zig: browser.mjs now loads ${browser}`)
 
@@ -126,6 +142,47 @@ export function artifacts(options) {
   }
   for (const binary of missing) console.warn(`napi-zig: warning: ${binary} has not been built yet (looked in ${outDir})`)
   return { created, missing, stale, removed: options.clean ? stale : [] }
+}
+
+/**
+ * Adds the subpaths of the main package that re-export the wasm packages'
+ * browser modules (`./<target>`, `./<target>/load`, `/wasm`, `/worker`) to
+ * its `exports` map, and `wasm` to its `files`, where they are missing. An
+ * `exports` that is not a map of subpaths is left alone (without one, the
+ * files are reachable by path anyway). Returns the subpaths added. (1.16)
+ */
+export function addMainWasmExports(pkg, wasmTargets) {
+  const added = []
+  if (!wasmTargets.length) return added
+  const map = pkg.exports
+  if (map && typeof map === 'object' && !Array.isArray(map) && Object.keys(map).every((key) => key.startsWith('.'))) {
+    for (const target of wasmTargets) {
+      for (const [key, value] of Object.entries(mainWasmExports(target))) {
+        if (key in map) continue
+        map[key] = value
+        added.push(key)
+      }
+    }
+  }
+  if (Array.isArray(pkg.files) && !pkg.files.some((entry) => entry.replace(/^\.?\/|\/$/g, '') === MAIN_WASM_DIR)) pkg.files.push(MAIN_WASM_DIR)
+  return added
+}
+
+/** `--clean`: drops the re-exports of stale wasm targets. */
+function removeMainWasmExports(project, stale) {
+  for (const id of stale) {
+    let target
+    try {
+      target = findTarget(id)
+    } catch {
+      continue
+    }
+    if (!target.wasm) continue
+    rmSync(join(project.dir, MAIN_WASM_DIR, id), { recursive: true, force: true })
+    const map = project.pkg.exports
+    if (!map || typeof map !== 'object') continue
+    for (const key of Object.keys(mainWasmExports(target))) delete map[key]
+  }
 }
 
 /**

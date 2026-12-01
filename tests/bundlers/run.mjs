@@ -5,7 +5,9 @@
 // Lays the two modules out as the npm packages `napi-zig artifacts` makes
 // of them - a main package whose browser.mjs is the CLI's template, and
 // its wasm32-wasi (or wasm32-wasi-threads) package with the generated
-// loaders - installs them into this directory's node_modules, builds the
+// loaders - installs them into this directory's node_modules as pnpm lays
+// out packages (strictly: the apps can import the main packages, not the
+// wasm packages they depend on), builds the
 // apps in src/ with Vite, webpack, Rollup and esbuild (their configs are
 // next to this file), serves each output with cross-origin isolation
 // headers and checks in headless browsers through Playwright that the
@@ -15,8 +17,10 @@
 //
 // Vite and webpack take the packages' browser entries as they are; Rollup
 // and esbuild, which copy neither assets nor workers named by
-// `new URL(..., import.meta.url)`, go through '<package>/load' with the
-// URLs of '<package>/wasm' and '<package>/worker' (see the configs).
+// `new URL(..., import.meta.url)`, go through '<wasm package>/load' with
+// the URLs of '<wasm package>/wasm' and '<wasm package>/worker' (see the
+// configs) - as the main package re-exports them,
+// '<package>/<target>/load' and so on.
 //
 // The bundlers are this directory's dependencies, pinned: `npm ci` here.
 // Without them (or without Playwright) the tests are skipped - or fail,
@@ -26,10 +30,10 @@ import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
-import { copyFileSync, cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { extname, join, normalize, resolve, sep } from 'node:path'
+import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { artifacts } from '../../cli/lib/artifacts.mjs'
 
@@ -78,7 +82,16 @@ after(() => rmSync(work, { recursive: true, force: true }))
 
 // --- the packages -------------------------------------------------------------
 
-/** `name` from the CLI's templates and `napi-zig artifacts`, installed into node_modules. */
+/**
+ * `name` from the CLI's templates and `napi-zig artifacts`, installed into
+ * node_modules the way pnpm does it (its default, isolated layout): each
+ * package in node_modules/.pnpm/<name>@<version>/node_modules/<name>, next
+ * to links to its own dependencies, and only the app's dependency - the
+ * main package - linked at the top. The wasm package, an optional
+ * dependency of the main package, is not importable from the apps: they
+ * reach it through the main package (its browser entry, or its re-exports
+ * '<package>/<target>/load', '/wasm' and '/worker').
+ */
 function installPackage(name, addonName, target, wasmFile) {
   const project = join(work, 'projects', name)
   mkdirSync(project, { recursive: true })
@@ -88,6 +101,8 @@ function installPackage(name, addonName, target, wasmFile) {
     writeFileSync(join(project, file), text.replace(/\{\{([A-Z_]+)\}\}/g, (match, key) => values[key] ?? match))
   }
   copyFileSync(wasmFile, join(project, `${addonName}.${target}.wasm`))
+  // (Declarations are not what these tests are about.)
+  writeFileSync(join(project, 'index.d.ts'), 'export {}\n')
   const log = console.log
   console.log = () => {}
   try {
@@ -95,14 +110,25 @@ function installPackage(name, addonName, target, wasmFile) {
   } finally {
     console.log = log
   }
-  // As `npm install` lays out the main package and its optional dependency.
-  const main = join(modules, name)
-  rmSync(main, { recursive: true, force: true })
-  mkdirSync(main)
-  for (const file of ['package.json', 'browser.mjs', 'index.js']) copyFileSync(join(project, file), join(main, file))
-  const platform = join(modules, `${name}-${target}`)
-  rmSync(platform, { recursive: true, force: true })
+  const pkg = JSON.parse(readFileSync(join(project, 'package.json'), 'utf8'))
+  const platformName = `${name}-${target}`
+  const stored = (packageName) => join(modules, '.pnpm', `${packageName}@${pkg.version}`, 'node_modules', packageName)
+  const link = (target, path) => {
+    mkdirSync(dirname(path), { recursive: true })
+    symlinkSync(target, path, 'junction')
+  }
+
+  const main = stored(name)
+  mkdirSync(main, { recursive: true })
+  for (const file of ['package.json', ...pkg.files]) cpSync(join(project, file), join(main, file), { recursive: true })
+  const platform = stored(platformName)
   cpSync(join(project, 'npm', target), platform, { recursive: true })
+  link(platform, join(dirname(main), platformName))
+  for (const dependency of Object.keys(JSON.parse(readFileSync(join(platform, 'package.json'), 'utf8')).dependencies)) {
+    link(join(modules, dependency), join(dirname(platform), dependency))
+  }
+  for (const top of [name, platformName]) rmSync(join(modules, top), { recursive: true, force: true })
+  link(main, join(modules, name))
 }
 
 // --- the bundlers -------------------------------------------------------------
@@ -212,9 +238,17 @@ async function reportFrom(name, url) {
 }
 
 if (!skip) {
+  rmSync(join(modules, '.pnpm'), { recursive: true, force: true })
   installPackage('napi-zig-fixture-single', 'single', 'wasm32-wasi', wasmPath)
   installPackage('napi-zig-fixture-threads', 'threads', 'wasm32-wasi-threads', threadsPath)
 }
+
+test('the layout is strict: the apps cannot import the wasm packages', { skip }, () => {
+  const require = createRequire(join(here, 'app.js'))
+  assert.ok(require.resolve('napi-zig-fixture-single/package.json'))
+  assert.throws(() => require.resolve('napi-zig-fixture-single-wasm32-wasi/package.json'), { code: 'MODULE_NOT_FOUND' })
+  assert.throws(() => require.resolve('napi-zig-fixture-threads-wasm32-wasi-threads/package.json'), { code: 'MODULE_NOT_FOUND' })
+})
 
 for (const name of Object.keys(BUNDLERS)) {
   test(`${name}`, { skip, timeout: 300_000 }, async (t) => {

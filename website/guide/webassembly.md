@@ -100,23 +100,32 @@ webpack needs no configuration (top-level await and
 **esbuild** and **Rollup** leave `new URL('./x.wasm', import.meta.url)`
 and `new Worker(new URL(...))` as they are, and the browser entry would
 then fetch files that are not there as soon as it is imported. For them,
-the wasm package (`my-addon-wasm32-wasi` or `my-addon-wasm32-wasi-threads`;
-with pnpm, make it a dependency of your own) also exports:
+the wasm package (`my-addon-wasm32-wasi` or `my-addon-wasm32-wasi-threads`)
+also exports the following, which the main package re-exports from 1.16
+as `my-addon/<target>/load` and so on:
 
-| Export | What |
-| --- | --- |
-| `<wasm package>/load` | `load(options)` alone, with no instance made on import |
-| `<wasm package>/wasm` | the `.wasm`: let the bundler's asset loader give you its URL |
-| `<wasm package>/worker` | threaded: what each thread runs; bundle it as an entry point of its own |
+| Export | Through the main package (1.16) | What |
+| --- | --- | --- |
+| `<wasm package>/load` | `my-addon/<target>/load` | `load(options)` alone, with no instance made on import |
+| `<wasm package>/wasm` | `my-addon/<target>/wasm` | the `.wasm`: let the bundler's asset loader give you its URL |
+| `<wasm package>/worker` | `my-addon/<target>/worker` | threaded: what each thread runs; bundle it as an entry point of its own |
+
+Import them through the main package: that works with every package
+manager, while with pnpm (or another strict one) an app cannot import the
+wasm package - a dependency of `my-addon`, not of the app - at all.
+`napi-zig artifacts` writes the re-exports to `wasm/<target>/` in the main
+package and adds them to its `exports` map (and `wasm` to `files`); run it
+again after upgrading the CLI. `my-addon/<target>` alone is that flavour's
+browser entry, for when `my-addon` loads the other one.
 
 ```js
 // app.js (threaded: in the app's worker)
-import { load } from 'my-addon-wasm32-wasi-threads/load'
-import wasm from 'my-addon-wasm32-wasi-threads/wasm'
+import { load } from 'my-addon/wasm32-wasi-threads/load'
+import wasm from 'my-addon/wasm32-wasi-threads/wasm'
 
 const addon = await load({
   wasm: new URL(wasm, import.meta.url),
-  // threaded only: the bundle of 'my-addon-wasm32-wasi-threads/worker'
+  // threaded only: the bundle of 'my-addon/wasm32-wasi-threads/worker'
   worker: new URL('./addon-thread.js', import.meta.url),
 })
 ```
@@ -131,7 +140,7 @@ import { build } from 'esbuild'
 await build({
   entryPoints: [
     { in: 'src/app.js', out: 'app' },
-    { in: 'my-addon-wasm32-wasi-threads/worker', out: 'addon-thread' },
+    { in: 'my-addon/wasm32-wasi-threads/worker', out: 'addon-thread' },
   ],
   bundle: true,
   format: 'esm',
@@ -150,7 +159,7 @@ import url from '@rollup/plugin-url'
 export default {
   input: {
     app: 'src/app.js',
-    'addon-thread': 'my-addon-wasm32-wasi-threads/worker',
+    'addon-thread': 'my-addon/wasm32-wasi-threads/worker',
   },
   output: { dir: 'dist', format: 'es' },
   plugins: [
@@ -163,12 +172,12 @@ export default {
 The single-threaded flavour is the same without the worker entry and the
 `worker` option.
 
-From 1.16 these exports are typed: `load()` returns the addon as its
+From 1.16 these exports, and the re-exports, are typed: `load()` returns the addon as its
 generated `.d.ts` describes it (each wasm package carries the declarations
 of its own build), its options are checked (`worker`, `onCreateWorker`,
 `reuseWorker` and `memory` only exist for the threaded flavour), and
-`<wasm package>/wasm` is a `string`. With `"moduleResolution": "bundler"`,
-`import addon, { load } from '<wasm package>'` is typed too. The
+`/wasm` is a `string`. With `"moduleResolution": "bundler"`,
+`import addon, { load } from 'my-addon/<target>'` is typed too. The
 declarations use the DOM's types (`"lib": ["es2022", "dom"]`), not
 Node.js's. The working setups are in
 [`tests/bundlers/`](https://github.com/hunghg255/napi-zig/tree/main/tests/bundlers).

@@ -554,12 +554,25 @@ process.exit(1)
     assert.ok(threaded.dependencies['@emnapi/wasi-threads'])
     const pkg = JSON.parse(readFileSync(join(project, 'package.json'), 'utf8'))
     assert.equal(pkg.optionalDependencies['@acme/hello-zig-wasm32-wasi'], '0.1.0')
+    // The main package re-exports them, for strict package managers (1.16).
+    assert.deepEqual(pkg.exports['./wasm32-wasi/load'], { types: './wasm/wasm32-wasi/load.d.mts', default: './wasm/wasm32-wasi/load.mjs' })
+    assert.deepEqual(
+      Object.keys(pkg.exports).filter((key) => key.includes('wasm32')),
+      ['./wasm32-wasi', './wasm32-wasi/load', './wasm32-wasi/wasm', './wasm32-wasi-threads', './wasm32-wasi-threads/load', './wasm32-wasi-threads/wasm', './wasm32-wasi-threads/worker'],
+    )
+    assert.ok(pkg.files.includes('wasm'))
+    assert.equal(
+      readFileSync(join(project, 'wasm', 'wasm32-wasi-threads', 'worker.mjs'), 'utf8').split('\n').filter((line) => !line.startsWith('//')).join('\n'),
+      "import \"@acme/hello-zig-wasm32-wasi-threads/worker\"\n",
+    )
 
     // publish checks the loader files too.
     rmSync(join(project, 'npm', 'wasm32-wasi', 'hello-zig.wasm32-wasi.cjs'))
+    rmSync(join(project, 'wasm', 'wasm32-wasi', 'load.mjs'))
     const incomplete = napiZig(['publish', '--dry-run'], project)
     assert.equal(incomplete.status, 1)
     assert.match(incomplete.stderr, /npm\/wasm32-wasi: hello-zig\.wasm32-wasi\.cjs is missing/)
+    assert.match(incomplete.stderr, /wasm\/wasm32-wasi\/load\.mjs is missing/)
     assert.equal(napiZig(['artifacts', '--target', 'wasm32-wasi'], project).status, 0)
 
     // Packed for real, then installed by hand into a project of a machine
@@ -574,6 +587,7 @@ process.exit(1)
     }
     const main = tarball(project)
     assert.ok(!main.info.files.some((f) => /\.(node|wasm|cjs)$/.test(f.path)), 'the main package carries no binary')
+    assert.ok(main.info.files.some((f) => f.path === 'wasm/wasm32-wasi-threads/worker.mjs'), 'and the re-exports of the wasm packages')
     const wasmPacks = Object.fromEntries(['wasm32-wasi', 'wasm32-wasi-threads'].map((id) => [id, tarball(join(project, 'npm', id))]))
     assert.deepEqual(wasmPacks['wasm32-wasi'].info.files.map((f) => f.path).sort(), [...singleFiles, 'package.json'].sort())
     assert.deepEqual(wasmPacks['wasm32-wasi-threads'].info.files.map((f) => f.path).sort(), [...threadedFiles, 'package.json'].sort())
@@ -815,4 +829,56 @@ process.exit(2)
       else process.env.NAPI_ZIG_NPM = saved
     }
   })
+})
+
+// The main package's re-exports of its wasm packages (1.16), with stand-in
+// binaries: added to "exports" and "files" where missing, dropped with the
+// target by --clean, and an "exports" that is not a subpath map left alone.
+test('artifacts re-exports the wasm packages from the main package', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'napi-zig-reexports-'))
+  try {
+    const packagePath = join(dir, 'package.json')
+    const write = (pkg) => writeFileSync(packagePath, JSON.stringify(pkg, null, 2))
+    const read = () => JSON.parse(readFileSync(packagePath, 'utf8'))
+    const custom = { types: './my.d.ts', default: './my-load.mjs' }
+    write({
+      name: 'demo',
+      version: '1.0.0',
+      exports: { '.': './index.js', './wasm32-wasi/load': custom },
+      files: ['index.js', 'wasm/'],
+      napi: { targets: ['wasm32-wasi', 'wasm32-wasi-threads'] },
+    })
+    writeFileSync(join(dir, 'index.d.ts'), 'export declare function sum(a: number, b: number): number\n')
+    for (const id of ['wasm32-wasi', 'wasm32-wasi-threads']) writeFileSync(join(dir, `demo.${id}.wasm`), '')
+    const result = napiZig(['artifacts'], dir)
+    assert.equal(result.status, 0, result.output)
+    assert.match(result.stdout, /package\.json now exports \.\/wasm32-wasi, \.\/wasm32-wasi\/wasm, \.\/wasm32-wasi-threads,/)
+    let pkg = read()
+    assert.deepEqual(pkg.exports['./wasm32-wasi/load'], custom, 'an entry of its own is kept')
+    assert.deepEqual(pkg.exports['./wasm32-wasi-threads/worker'], {
+      types: './wasm/wasm32-wasi-threads/worker.d.mts',
+      default: './wasm/wasm32-wasi-threads/worker.mjs',
+    })
+    assert.deepEqual(pkg.files, ['index.js', 'wasm/'], "'wasm/' is already there")
+    assert.match(readFileSync(join(dir, 'wasm', 'wasm32-wasi', 'load.mjs'), 'utf8'), /^export \{ load \} from "demo-wasm32-wasi\/load"$/m)
+    assert.match(readFileSync(join(dir, 'wasm', 'wasm32-wasi', 'index.mjs'), 'utf8'), /^export \{ default, load \} from "demo-wasm32-wasi"$/m)
+    assert.ok(!existsSync(join(dir, 'wasm', 'wasm32-wasi', 'worker.mjs')))
+
+    pkg.napi.targets = ['wasm32-wasi']
+    write(pkg)
+    assert.equal(napiZig(['artifacts', '--clean'], dir).status, 0)
+    pkg = read()
+    assert.ok(!existsSync(join(dir, 'wasm', 'wasm32-wasi-threads')))
+    assert.deepEqual(Object.keys(pkg.exports), ['.', './wasm32-wasi/load', './wasm32-wasi', './wasm32-wasi/wasm'])
+
+    // A single export (no subpaths) cannot take more: the files are
+    // reachable by path, 'demo/wasm/wasm32-wasi/load.mjs'.
+    write({ ...pkg, exports: './index.js', files: ['index.js'] })
+    const plain = napiZig(['artifacts'], dir)
+    assert.equal(plain.status, 0, plain.output)
+    assert.equal(read().exports, './index.js')
+    assert.deepEqual(read().files, ['index.js', 'wasm'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

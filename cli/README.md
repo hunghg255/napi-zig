@@ -89,7 +89,12 @@ URLs. From 1.16 these come with TypeScript declarations: `<name>.<target>.d.mts`
 (the addon's own, which `build` copies from the wasm build and `artifacts`
 puts in the package) and one `.d.mts` per browser module - `load(options:
 LoadOptions): Promise<Addon>`, the URL string of `./wasm`, and the browser
-entry's default export (with a bundler's module resolution). See "Bundlers"
-in docs/API.md.
+entry's default export (with a bundler's module resolution). And since an
+app installed with pnpm cannot import the wasm package (a dependency of the
+main package, not its own), `artifacts` (1.16) writes re-exports of them into
+the main package - `wasm/<target>/`, exported as `<package>/<target>`,
+`<package>/<target>/load`, `/wasm` and `/worker` - adding the subpaths to
+its `exports` map where missing and `wasm` to `files`. See "Bundlers" in
+docs/API.md.
 
 The `zig` executable is taken from `PATH` (override with `NAPI_ZIG_ZIG`).

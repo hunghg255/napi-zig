@@ -26,6 +26,25 @@ what the version number covers.
   uploads the `.d.mts` with the binaries, and their `.gitignore` covers
   the generated browser modules.
 
+- **The wasm packages' browser modules through the main package, for
+  pnpm** (experimental). pnpm (and other strict package managers) lets an
+  app import only its own dependencies; the wasm package is the main
+  package's, so `<wasm package>/load` could not be imported without making
+  it a dependency of the app as well. `napi-zig artifacts` now writes
+  re-exports into the main package, `wasm/<target>/`, and adds them to its
+  `exports` map (where missing; an `exports` that is not a subpath map is
+  left alone) and `wasm` to its `files`: `<package>/<target>/load`,
+  `/wasm` and `/worker` are the wasm package's exports, and
+  `<package>/<target>` that flavour's browser entry. Bundlers resolve the
+  wasm package from the re-export's real path, inside the main package,
+  where pnpm links it. `--clean` drops those of a target no longer listed,
+  and `publish` checks they are there. Run `napi-zig artifacts` again to
+  get them; new projects' `.gitignore` covers `wasm/`.
+  `zig build test-bundlers` now installs the packages as pnpm lays them out
+  (the layout a real pnpm install gives them), checks that the apps cannot
+  import the wasm packages, and builds the esbuild and Rollup apps through
+  the re-exports; the docs use them for every setup.
+
 ## [1.15.0]
 
 ### Added
