@@ -223,6 +223,54 @@ pub fn range(limit: u32) napi.AsyncIterator(Range) {
     return .{ .state = .{ .limit = limit } };
 }
 
+// --- iterators and generator classes --------------------------------------------
+
+const Count = struct {
+    at: u32 = 0,
+    limit: u32,
+
+    pub fn next(self: *Count) ?u32 {
+        if (self.at == self.limit) return null;
+        defer self.at += 1;
+        return self.at;
+    }
+};
+
+/// `for (const n of countTo(limit))`: a `napi.Iterator`, each step a call.
+pub fn countTo(limit: u32) napi.Iterator(Count) {
+    return .{ .state = .{ .limit = limit } };
+}
+
+/// The same as a generator class: `for (const n of new CountGen(limit))`.
+pub const CountGen = struct {
+    count: Count,
+
+    pub const napi_iterator = .sync;
+
+    pub fn init(limit: u32) CountGen {
+        return .{ .count = .{ .limit = limit } };
+    }
+
+    pub fn next(self: *CountGen) ?u32 {
+        return self.count.next();
+    }
+};
+
+/// `range` as a generator class: `for await (const n of new RangeGen(limit))`.
+pub const RangeGen = struct {
+    range: Range,
+
+    pub const napi_iterator = .async;
+
+    pub fn init(limit: u32) RangeGen {
+        return .{ .range = .{ .limit = limit } };
+    }
+
+    pub fn next(self: *RangeGen) ?u32 {
+        return self.range.next();
+    }
+};
+
 comptime {
     napi.module(@This());
 }

@@ -29,6 +29,17 @@ what the version number covers.
   to an env, so napi-zig now records each env's JS thread when the addon
   registers (its per-env state is made then rather than on first use).
 
+- **A sync generator class's `next`, `return` and `throw` call
+  `napi_get_cb_info` once again**, as before 1.15, which added a second
+  call to find the receiver (and with it the generator's state) before
+  decoding the arguments: they now decode from what the first call
+  fetched. About 4% more items per second through `for...of` under
+  Node.js 22 and Bun 1.4.5 (alternating builds in one process).
+- **Benchmarks for iterators and generator classes**: `for (countTo(1000))`
+  (`napi.Iterator`), `for (new CountGen(1000))` and `for await (new
+  RangeGen(1000))` (generator classes) in `bench/`, with what they showed
+  in `bench/README.md`; the result tables are not regenerated yet.
+
 ### Fixed
 
 - **A task that cannot be made releases the handles it was to own.**
