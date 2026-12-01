@@ -288,7 +288,8 @@ browser entries the CLI generates for them; from 1.15 both as the npm
 packages `napi-zig artifacts` makes, in apps built with Vite (also its dev
 server), webpack, Rollup and esbuild, in Chromium (`test-bundlers`,
 `tests/bundlers/`): calls on a page with `wasm32-wasi`, and in a worker
-with `wasm32-wasi-threads`, Async tasks on its pool included.
+with `wasm32-wasi-threads`, Async tasks on its pool included; from 1.16
+also with Parcel (also its dev server), and installed in pnpm's layout.
 
 | Limitation | Details |
 | --- | --- |
@@ -360,6 +361,7 @@ dependency of the wasm package), not Node.js's.
 | webpack 5 | `import addon from '<package>'`; nothing to configure |
 | Rollup | `@rollup/plugin-node-resolve`, and `@rollup/plugin-url` (`include: ['**/*.wasm'], limit: 0`) for `import wasm from '<package>/<target>/wasm'`; `load({ wasm: new URL(wasm, import.meta.url) })` from `<package>/<target>/load`; threaded: `<package>/<target>/worker` as another `input` and `worker: new URL('./<its name>.js', import.meta.url)` |
 | esbuild | `loader: { '.wasm': 'file' }`, `format: 'esm'`, then as with Rollup; threaded: `{ in: '<package>/<target>/worker', out: 'addon-thread' }` among `entryPoints` |
+| Parcel 2 (1.16) | `const addon = await load()` with `load` from `<package>/<target>/load` - Parcel copies the `.wasm` and bundles the thread worker, but its dev server (no scope hoisting) and its classic workers break the browser entry's top-level await; in `package.json`: `"@parcel/resolver-default": { "packageExports": true }` (for the subpath), `"alias": { "buffer": false, "process": false }` (emnapi mentions both globals; or install the `buffer` and `process` polyfills), and threaded `"@parcel/bundler-default": { "minBundleSize": 100000000 }` (Parcel 2.16 fails to load a bundle shared by the app's worker and the thread workers: "Cannot find module"); COOP/COEP for `parcel serve` from a `.proxyrc.cjs` middleware |
 
 For example, the worker of a threaded app built with esbuild:
 

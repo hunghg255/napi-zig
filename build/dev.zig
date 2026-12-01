@@ -513,8 +513,9 @@ fn addWasm(b: *std.Build, runtime_steps: RuntimeSteps) *std.Build.Step {
     const browser_step = b.step("test-browser", "Run the WebAssembly examples in headless Chromium, Firefox and WebKit (needs playwright)");
     browser_step.dependOn(&browser_run.step);
 
-    // Both modules as npm packages, in apps built with Vite (also its dev
-    // server), webpack, Rollup and esbuild, in the browsers Playwright has.
+    // Both modules as npm packages (in a pnpm node_modules layout), in apps
+    // built with Vite and Parcel (also their dev servers), webpack, Rollup
+    // and esbuild, in the browsers Playwright has.
     // Not part of `test`: it needs `npm ci` in tests/bundlers and Playwright
     // (skipped without them unless NAPI_ZIG_REQUIRE_RUNTIME is set).
     const bundlers_run = b.addSystemCommand(&.{"node"});
@@ -522,7 +523,7 @@ fn addWasm(b: *std.Build, runtime_steps: RuntimeSteps) *std.Build.Step {
     bundlers_run.addFileArg(wasm.node_file);
     bundlers_run.addFileArg(threads.node_file);
     bundlers_run.has_side_effects = true;
-    const bundlers_step = b.step("test-bundlers", "Run the WebAssembly packages through Vite, webpack, Rollup and esbuild in headless browsers (needs npm ci in tests/bundlers, playwright)");
+    const bundlers_step = b.step("test-bundlers", "Run the WebAssembly packages through Vite, webpack, Rollup, esbuild and Parcel in headless browsers (needs npm ci in tests/bundlers, playwright)");
     bundlers_step.dependOn(&bundlers_run.step);
     return wasm_test_step;
 }

@@ -45,6 +45,25 @@ what the version number covers.
   import the wasm packages, and builds the esbuild and Rollup apps through
   the re-exports; the docs use them for every setup.
 
+- **Parcel** (2.16.4, pinned in `tests/bundlers`) in `zig build
+  test-bundlers`: a production build and `parcel serve`, both flavours.
+  Parcel copies the `.wasm` and bundles the thread worker that the
+  loaders name with `new URL(..., import.meta.url)`, so the loaders need
+  no change, but the browser entry's top-level await does not survive it:
+  its dev server does not scope-hoist, and it turns module workers into
+  classic ones unless every browser it targets runs module workers (by
+  its tables, only Chromium's). So with Parcel the apps call `await
+  load()` from `<package>/<target>/load`, with
+  `"@parcel/resolver-default": { "packageExports": true }`, `"alias": {
+  "buffer": false, "process": false }` (emnapi mentions both globals,
+  which Parcel would otherwise polyfill or fail on) and, threaded,
+  `"@parcel/bundler-default": { "minBundleSize": 100000000 }`: Parcel
+  2.16 puts emnapi, shared by the app's worker and the thread workers, in
+  a bundle of its own that the classic workers then fail to load ("Cannot
+  find module"). A `.proxyrc.cjs` sends the isolation headers from
+  `parcel serve`. Documented in "Bundlers" in `docs/API.md` and the
+  webassembly page of the guide.
+
 ## [1.15.0]
 
 ### Added

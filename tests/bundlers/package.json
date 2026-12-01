@@ -4,6 +4,16 @@
   "private": true,
   "description": "Apps that load napi-zig WebAssembly packages through real bundlers, for `zig build test-bundlers` (not a published package)",
   "type": "module",
+  "alias": {
+    "buffer": false,
+    "process": false
+  },
+  "@parcel/resolver-default": {
+    "packageExports": true
+  },
+  "@parcel/bundler-default": {
+    "minBundleSize": 100000000
+  },
   "devDependencies": {
     "@emnapi/core": "1.11.3",
     "@emnapi/runtime": "1.11.3",
@@ -11,6 +21,7 @@
     "@rollup/plugin-node-resolve": "16.0.3",
     "@rollup/plugin-url": "8.0.2",
     "esbuild": "0.28.2",
+    "parcel": "2.16.4",
     "rollup": "4.68.3",
     "vite": "8.3.8",
     "webpack": "5.112.2",

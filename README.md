@@ -976,13 +976,22 @@ webpack dùng thẳng `import addon from '<gói>'`: chúng tự chép `.wasm` v�
 một entry point riêng); `load({ wasm, worker })` nhận URL của chúng:
 
 ```js
-import { load } from 'my-addon-wasm32-wasi-threads/load'
-import wasm from 'my-addon-wasm32-wasi-threads/wasm'
+import { load } from 'my-addon/wasm32-wasi-threads/load'
+import wasm from 'my-addon/wasm32-wasi-threads/wasm'
 const addon = await load({
   wasm: new URL(wasm, import.meta.url),
-  worker: new URL('./addon-thread.js', import.meta.url), // entry 'my-addon-wasm32-wasi-threads/worker'
+  worker: new URL('./addon-thread.js', import.meta.url), // entry 'my-addon/wasm32-wasi-threads/worker'
 })
 ```
+
+Từ 1.16 gói chính re-export các entry đó thành `'<gói>/<target>/load'`,
+`/wasm`, `/worker` (`napi-zig artifacts` ghi vào `wasm/<target>/` và thêm
+vào `exports`), nên app cài bằng pnpm - vốn không import được gói wasm, một
+dependency của gói chính - vẫn dùng được; các entry có khai báo TypeScript
+(`load(options): Promise<Addon>`). Parcel (1.16): gọi `await load()` từ
+`'<gói>/<target>/load'` trong một hàm (dev server và worker classic của
+Parcel không chạy được top-level await của browser entry); cấu hình
+`package.json` xem [docs/API.md](docs/API.md#bundlers).
 
 **Gói WebAssembly (1.6).** `napi-zig build --target wasm32-wasi` ghi
 `<name>.wasm32-wasi.wasm` kèm loader `<name>.wasm32-wasi.cjs`; `artifacts` tạo
@@ -1075,7 +1084,7 @@ zig build test-node       # các ví dụ, import binding (và biến thể dela
 zig build test-node-dynamic   # các ví dụ + electron, dynamic host binding
 zig build test-wasm       # wasm, wasm-threads và bộ test basic/class/buffer/async build ra wasm, qua emnapi
 zig build test-browser    # hai bản wasm trên Chromium, Firefox, WebKit headless (cần playwright)
-zig build test-bundlers   # hai gói wasm qua Vite, webpack, Rollup, esbuild trên trình duyệt (cần npm ci trong tests/bundlers, playwright)
+zig build test-bundlers   # hai gói wasm (cài như pnpm) qua Vite, webpack, Rollup, esbuild, Parcel trên trình duyệt (cần npm ci trong tests/bundlers, playwright)
 zig build test-bun        # các bộ test ví dụ trên Bun (bỏ qua nếu chưa cài bun)
 zig build test-deno       # các bộ test ví dụ trên Deno (bỏ qua nếu chưa cài deno)
 zig build test-napi-rs-compat  # bộ test của napi-rs chạy với examples/napi-rs-compat (Node.js >= 22.6)

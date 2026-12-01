@@ -7,16 +7,16 @@
 // its wasm32-wasi (or wasm32-wasi-threads) package with the generated
 // loaders - installs them into this directory's node_modules as pnpm lays
 // out packages (strictly: the apps can import the main packages, not the
-// wasm packages they depend on), builds the
-// apps in src/ with Vite, webpack, Rollup and esbuild (their configs are
-// next to this file), serves each output with cross-origin isolation
-// headers and checks in headless browsers through Playwright that the
-// addon's calls work: on a page with the single-threaded package, and in a
-// worker with the threaded one (Async tasks on its thread pool, a
-// thread-safe function).
+// wasm packages they depend on), builds the apps in src/ with Vite,
+// webpack, Rollup, esbuild and Parcel (their configs are next to this
+// file; Parcel's is the "alias" of package.json), serves each output with
+// cross-origin isolation headers and checks in headless browsers through
+// Playwright that the addon's calls work: on a page with the
+// single-threaded package, and in a worker with the threaded one (Async
+// tasks on its thread pool, a thread-safe function).
 //
-// Vite and webpack take the packages' browser entries as they are; Rollup
-// and esbuild, which copy neither assets nor workers named by
+// Vite, webpack and Parcel take the packages' browser entries as they
+// are; Rollup and esbuild, which copy neither assets nor workers named by
 // `new URL(..., import.meta.url)`, go through '<wasm package>/load' with
 // the URLs of '<wasm package>/wasm' and '<wasm package>/worker' (see the
 // configs) - as the main package re-exports them,
@@ -28,8 +28,9 @@
 // has installed is tested; NAPI_ZIG_BROWSERS=chromium picks.
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
+import { createServer as createNetServer } from 'node:net'
 import { copyFileSync, cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -144,9 +145,19 @@ const BUNDLERS = {
   webpack: { command: (out) => [bin('webpack-cli', 'webpack-cli'), '--config', 'webpack.config.js', '--output-path', out], pages: true },
   rollup: { command: (out) => [bin('rollup'), '-c', 'rollup.config.js', '--dir', out], pages: true },
   esbuild: { command: (out) => ['esbuild.config.js', out], pages: true },
+  // (Its options: "alias", "@parcel/resolver-default" and
+  // "@parcel/bundler-default" in package.json. Its cache in the work
+  // directory: cold on every run, as in CI.)
+  parcel: { command: (out) => parcel('build', out, '--no-source-maps'), pages: false },
+  'parcel (dev server)': { start: parcelDevServer },
 }
 
-// The pages of the bundlers that do not make them (Vite builds
+function parcel(command, out, ...flags) {
+  const pages = ['parcel/single.html', 'parcel/threads.html']
+  return [bin('parcel'), command, ...pages, '--dist-dir', out, '--cache-dir', join(work, 'parcel-cache'), '--no-autoinstall', ...flags]
+}
+
+// The pages of the bundlers that do not make them (Vite and Parcel build
 // single.html and threads.html).
 const page = (title, script) => `<!doctype html>
 <meta charset="utf-8" />
@@ -205,6 +216,46 @@ async function viteDevServer() {
   })
   await server.listen()
   return { origin: server.resolvedUrls.local[0].replace(/\/$/, ''), close: () => server.close() }
+}
+
+/**
+ * `parcel serve`: what Parcel's dev server makes of the apps (no scope
+ * hoisting, hot reloading), headers from .proxyrc.cjs.
+ */
+async function parcelDevServer() {
+  const port = await new Promise((done, fail) => {
+    const probe = createNetServer().once('error', fail)
+    probe.listen(0, '127.0.0.1', () => {
+      const { port } = probe.address()
+      probe.close(() => done(port))
+    })
+  })
+  const out = join(work, 'dist', 'parcel-serve')
+  const child = spawn(process.execPath, parcel('serve', out, '--host', '127.0.0.1', '--port', String(port)), { cwd: here })
+  let output = ''
+  await new Promise((done, fail) => {
+    const timer = setTimeout(() => fail(new Error(`parcel serve did not start:\n${output}`)), 60_000)
+    const read = (chunk) => {
+      output += chunk
+      if (/Server running at/.test(output)) {
+        clearTimeout(timer)
+        done()
+      }
+    }
+    child.stdout.on('data', read)
+    child.stderr.on('data', read)
+    child.once('exit', (code) => {
+      clearTimeout(timer)
+      fail(new Error(`parcel serve exited with code ${code}:\n${output}`))
+    })
+  }).catch((err) => {
+    child.kill()
+    throw err
+  })
+  return {
+    origin: `http://127.0.0.1:${port}`,
+    close: () => new Promise((done) => (child.exitCode !== null ? done() : (child.once('exit', done), child.kill()))),
+  }
 }
 
 const launched = {}

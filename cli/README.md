@@ -79,7 +79,9 @@ projects get a `browser.mjs` that re-exports a wasm package and an
 it at `wasm32-wasi` if that is in `napi.targets`, else at
 `wasm32-wasi-threads` (a line edited by hand is left alone). Tested in
 Chromium, Firefox and WebKit, and (1.15) in apps built with Vite, webpack,
-Rollup and esbuild. Vite (with `worker: { format: 'es' }`) and webpack
+Rollup and esbuild - (1.16) and Parcel, which takes `load()` from
+`<package>/<target>/load` (its dev server and classic workers cannot run
+the browser entry's top-level await). Vite (with `worker: { format: 'es' }`) and webpack
 take the browser entry as it is. esbuild and Rollup copy neither the
 `.wasm` nor workers, so a wasm package also exports `./load` (`load()`
 without an instance made on import, from `<name>.<target>.browser-load.mjs`),

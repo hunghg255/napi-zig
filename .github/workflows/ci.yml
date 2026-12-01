@@ -173,9 +173,10 @@ jobs:
         env:
           NAPI_ZIG_BROWSERS: ${{ matrix.browser }}
 
-  # Both WebAssembly packages, laid out as `napi-zig artifacts` makes them,
-  # in apps built with the bundlers pinned in tests/bundlers/package.json
-  # (Vite, also its dev server; webpack; Rollup; esbuild), in Chromium:
+  # Both WebAssembly packages, laid out as `napi-zig artifacts` makes them
+  # and installed as pnpm does, in apps built with the bundlers pinned in
+  # tests/bundlers/package.json (Vite and Parcel, also their dev servers;
+  # webpack; Rollup; esbuild), in Chromium:
   # the single-threaded one on a page, the threaded one (Async on its pool,
   # a ThreadsafeFunction) in a worker of a cross-origin isolated page.
   bundlers:
