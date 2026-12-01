@@ -2,17 +2,28 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync,
 import { join, resolve } from 'node:path'
 import { loadProject } from './project.mjs'
 import { binaryName, findTarget } from './targets.mjs'
-import { EMNAPI_DEPENDENCIES, EMNAPI_THREADS_DEPENDENCIES, wasmLoaderFiles, wasmPackageEntries } from './wasm.mjs'
+import { EMNAPI_DEPENDENCIES, EMNAPI_THREADS_DEPENDENCIES, addonTypesName, wasmLoaderFiles, wasmPackageEntries } from './wasm.mjs'
 
 /** The npm package that carries the binary of one target. */
 export function platformPackageName(pkg, id) {
   return `${pkg.name}-${id}`
 }
 
-/** The files of a target's package: the binary, then a wasm loader. */
+/** The files of a target's package: the binary, then (wasm) the addon's declarations and the loaders. */
 export function packageFiles(project, target) {
   const binary = binaryName(project.addonName, target)
-  return target.wasm ? [binary, ...Object.keys(wasmLoaderFiles(project, target))] : [binary]
+  if (!target.wasm) return [binary]
+  return [binary, addonTypesName(project.addonName, target), ...Object.keys(wasmLoaderFiles(project, target))]
+}
+
+/**
+ * Where the declarations a wasm package carries come from: the ones the
+ * wasm build wrote (`napi-zig build` copies them to `<name>.<target>.d.mts`),
+ * else the project's `.d.ts` - in `outDir`, then next to package.json.
+ */
+function addonTypesSource(project, target, outDir) {
+  const candidates = [join(outDir, addonTypesName(project.addonName, target)), join(outDir, project.dts), join(project.dir, project.dts)]
+  return candidates.find((file) => existsSync(file)) ?? null
 }
 
 /**
@@ -37,6 +48,8 @@ export function packageFiles(project, target) {
  *   npm/wasm32-wasi/<name>.wasm32-wasi.wasm
  *   npm/wasm32-wasi/<name>.wasm32-wasi.cjs
  *   npm/wasm32-wasi/<name>.wasm32-wasi.browser.mjs
+ *   npm/wasm32-wasi/<name>.wasm32-wasi.d.mts         (the addon's declarations, which
+ *                                                     those of the browser modules use)
  *
  * The binaries are taken from `outDir` (default: next to package.json),
  * where `napi-zig build --out-dir` wrote them. A package under npm/ for a
@@ -79,6 +92,11 @@ export function artifacts(options) {
     const source = join(outDir, binary)
     if (existsSync(source)) copyFileSync(source, join(dir, binary))
     else missing.push(binary)
+    if (target.wasm) {
+      const types = addonTypesSource(project, target, outDir)
+      if (types) copyFileSync(types, join(dir, addonTypesName(addonName, target)))
+      else missing.push(`${project.dts} (or ${addonTypesName(addonName, target)})`)
+    }
     // (Generated afresh: they only depend on the project.)
     if (target.wasm) {
       for (const [name, text] of Object.entries(wasmLoaderFiles(project, target))) writeFileSync(join(dir, name), text)

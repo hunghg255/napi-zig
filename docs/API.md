@@ -321,6 +321,19 @@ them a wasm package also exports (1.15, experimental):
 
 and the threaded `load()` takes `worker`, the URL of that bundle
 (`onCreateWorker`, a function returning a `Worker`, still overrides it).
+
+From 1.16 these come with TypeScript declarations (experimental, as the
+exports): each export has a `types` condition, and the browser entry a
+`.d.mts` next to it, which TypeScript finds with a bundler's module
+resolution (`"moduleResolution": "bundler"`). `<wasm package>/load`
+declares `load(options?: LoadOptions): Promise<Addon>`, where `Addon` is
+the addon as its generated `.d.ts` describes it (the package carries the
+declarations of its own build, `<name>.<target>.d.mts`) and `LoadOptions`
+lists `wasm`, `wasi`, `context` and, threaded, `worker`, `onCreateWorker`,
+`reuseWorker` and `memory`; `<wasm package>/wasm` a `string` (the URL an
+asset loader gives); `<wasm package>/worker` a module without exports. They
+need the DOM's types (`Response`, `Worker`) and `@emnapi/runtime`'s (a
+dependency of the package), not Node.js's.
 With the main package `<package>`, the wasm package is
 `<package>-wasm32-wasi` or `<package>-wasm32-wasi-threads` (with pnpm, add
 it as a dependency of your own to import it).

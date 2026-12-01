@@ -161,7 +161,16 @@ export default {
 ```
 
 The single-threaded flavour is the same without the worker entry and the
-`worker` option. The working setups are in
+`worker` option.
+
+From 1.16 these exports are typed: `load()` returns the addon as its
+generated `.d.ts` describes it (each wasm package carries the declarations
+of its own build), its options are checked (`worker`, `onCreateWorker`,
+`reuseWorker` and `memory` only exist for the threaded flavour), and
+`<wasm package>/wasm` is a `string`. With `"moduleResolution": "bundler"`,
+`import addon, { load } from '<wasm package>'` is typed too. The
+declarations use the DOM's types (`"lib": ["es2022", "dom"]`), not
+Node.js's. The working setups are in
 [`tests/bundlers/`](https://github.com/hunghg255/napi-zig/tree/main/tests/bundlers).
 
 ## With `zig build`

@@ -12,6 +12,7 @@ import { ANDROID_API, TARGETS, androidLibcFile, findTarget, hostTargetId, target
 import { createUniversal, machoArch, readUniversal } from '../lib/macho.mjs'
 import { isPublished, npmCommand } from '../lib/publish.mjs'
 import { wasmMemoryImport } from '../lib/wasm-memory.mjs'
+import { typecheckBrowserApp } from '../../tests/typecheck.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const cli = resolve(here, '..', 'bin', 'napi-zig.mjs')
@@ -491,21 +492,30 @@ process.exit(1)
     (npm(['--version']).status !== 0 && 'npm not found') ||
     (spawnSync('tar', ['--version']).status !== 0 && 'tar not found') ||
     (!emnapi.every((dir) => existsSync(dir)) && 'emnapi is not installed (npm install at the repository root)')
-  test('wasm packages: artifacts, npm pack, and index.js falls back to them', { skip: offline, timeout: 300_000 }, () => {
+  test('wasm packages: artifacts, npm pack, and index.js falls back to them', { skip: offline, timeout: 300_000 }, async () => {
     // (Built by the wasm test above, each with its loader.)
     const singleFiles = [
       'hello-zig.wasm32-wasi.wasm',
+      'hello-zig.wasm32-wasi.d.mts',
       'hello-zig.wasm32-wasi.cjs',
       'hello-zig.wasm32-wasi.browser.mjs',
       'hello-zig.wasm32-wasi.browser-load.mjs',
+      'hello-zig.wasm32-wasi.browser.d.mts',
+      'hello-zig.wasm32-wasi.browser-load.d.mts',
+      'hello-zig.wasm32-wasi.wasm.d.mts',
     ]
     const threadedFiles = [
       'hello-zig.wasm32-wasi-threads.wasm',
+      'hello-zig.wasm32-wasi-threads.d.mts',
       'hello-zig.wasm32-wasi-threads.cjs',
       'hello-zig.wasm32-wasi-threads.worker.cjs',
       'hello-zig.wasm32-wasi-threads.browser.mjs',
       'hello-zig.wasm32-wasi-threads.browser-load.mjs',
       'hello-zig.wasm32-wasi-threads.browser-worker.mjs',
+      'hello-zig.wasm32-wasi-threads.browser.d.mts',
+      'hello-zig.wasm32-wasi-threads.browser-load.d.mts',
+      'hello-zig.wasm32-wasi-threads.wasm.d.mts',
+      'hello-zig.wasm32-wasi-threads.browser-worker.d.mts',
     ]
     for (const file of [...singleFiles, ...threadedFiles].filter((f) => !f.endsWith('.wasm'))) {
       assert.ok(existsSync(join(project, file)), `napi-zig build writes ${file}`)
@@ -522,16 +532,25 @@ process.exit(1)
       import: './hello-zig.wasm32-wasi.browser.mjs',
       default: './hello-zig.wasm32-wasi.cjs',
     })
-    // For bundlers that copy neither assets nor workers by themselves (1.15).
-    assert.equal(single.exports['./load'], './hello-zig.wasm32-wasi.browser-load.mjs')
-    assert.equal(single.exports['./wasm'], './hello-zig.wasm32-wasi.wasm')
+    // For bundlers that copy neither assets nor workers by themselves (1.15),
+    // with declarations (1.16).
+    assert.deepEqual(single.exports['./load'], {
+      types: './hello-zig.wasm32-wasi.browser-load.d.mts',
+      default: './hello-zig.wasm32-wasi.browser-load.mjs',
+    })
+    assert.deepEqual(single.exports['./wasm'], { types: './hello-zig.wasm32-wasi.wasm.d.mts', default: './hello-zig.wasm32-wasi.wasm' })
     assert.equal(single.exports['./worker'], undefined)
     assert.deepEqual(single.files, singleFiles)
     assert.deepEqual(Object.keys(single.dependencies).sort(), ['@emnapi/core', '@emnapi/runtime'])
     assert.ok(!single.os && !single.cpu, 'a wasm package installs on every platform')
     const threaded = JSON.parse(readFileSync(join(project, 'npm', 'wasm32-wasi-threads', 'package.json'), 'utf8'))
     assert.deepEqual(threaded.files, threadedFiles)
-    assert.equal(threaded.exports['./worker'], './hello-zig.wasm32-wasi-threads.browser-worker.mjs')
+    assert.deepEqual(threaded.exports['./worker'], {
+      types: './hello-zig.wasm32-wasi-threads.browser-worker.d.mts',
+      default: './hello-zig.wasm32-wasi-threads.browser-worker.mjs',
+    })
+    // The declarations of the threaded build itself.
+    assert.match(readFileSync(join(project, 'npm', 'wasm32-wasi-threads', 'hello-zig.wasm32-wasi-threads.d.mts'), 'utf8'), /export declare function fib\(/)
     assert.ok(threaded.dependencies['@emnapi/wasi-threads'])
     const pkg = JSON.parse(readFileSync(join(project, 'package.json'), 'utf8'))
     assert.equal(pkg.optionalDependencies['@acme/hello-zig-wasm32-wasi'], '0.1.0')
@@ -576,6 +595,11 @@ process.exit(1)
     install(wasmPacks['wasm32-wasi-threads'].file, '@acme/hello-zig-wasm32-wasi-threads')
     for (const dir of emnapi) cpSync(dir, join(modules, ...dir.split(/[\\/]/).slice(-(dir.includes('@emnapi') ? 2 : 1))), { recursive: true })
     writeFileSync(join(consumer, 'package.json'), '{ "name": "consumer", "private": true }\n')
+
+    // The declarations of the browser modules, with the addon's own (1.16).
+    cpSync(join(here, 'types', 'wasm-usage.ts'), join(consumer, 'wasm-usage.ts'))
+    const diagnostics = await typecheckBrowserApp(join(consumer, 'wasm-usage.ts'))
+    if (diagnostics !== null) assert.deepEqual(diagnostics, [])
 
     const use = (code) => {
       const run = spawnSync(process.execPath, ['-e', code], { cwd: consumer, encoding: 'utf8', timeout: 60_000 })

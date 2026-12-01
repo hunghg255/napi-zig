@@ -85,6 +85,11 @@ take the browser entry as it is. esbuild and Rollup copy neither the
 without an instance made on import, from `<name>.<target>.browser-load.mjs`),
 `./wasm` (the module, for an asset loader) and, threaded, `./worker` (to
 bundle as an entry point of its own): `load({ wasm, worker })` takes their
-URLs. See "Bundlers" in docs/API.md.
+URLs. From 1.16 these come with TypeScript declarations: `<name>.<target>.d.mts`
+(the addon's own, which `build` copies from the wasm build and `artifacts`
+puts in the package) and one `.d.mts` per browser module - `load(options:
+LoadOptions): Promise<Addon>`, the URL string of `./wasm`, and the browser
+entry's default export (with a bundler's module resolution). See "Bundlers"
+in docs/API.md.
 
 The `zig` executable is taken from `PATH` (override with `NAPI_ZIG_ZIG`).

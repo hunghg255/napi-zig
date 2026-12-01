@@ -5,6 +5,27 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
+## [Unreleased]
+
+### Added
+
+- **TypeScript declarations for the wasm packages' browser modules**
+  (experimental, as the exports they describe). `./load`, `./wasm` and
+  `./worker` have a `types` condition, and the browser entry a `.d.mts`
+  next to it: `load(options?: LoadOptions): Promise<Addon>`, with
+  `LoadOptions` listing what the loader takes (`wasm`, `wasi`, `context`;
+  threaded also `worker`, `onCreateWorker`, `reuseWorker`, `memory`) and
+  `Addon` the addon as its generated `.d.ts` describes it; the URL string
+  of `./wasm`; a module without exports for `./worker`; and, with a
+  bundler's module resolution, the default export of the browser entry.
+  Each wasm package carries the declarations of its own build as
+  `<name>.<target>.d.mts`: `napi-zig build` writes them next to the
+  `.wasm` and `artifacts` copies them (falling back to the project's
+  `index.d.ts`). The CLI's test type-checks a browser app's use of the
+  packed packages (`cli/test/types/wasm-usage.ts`). New projects' workflow
+  uploads the `.d.mts` with the binaries, and their `.gitignore` covers
+  the generated browser modules.
+
 ## [1.15.0]
 
 ### Added
