@@ -153,6 +153,8 @@ export const gateValue: Promise<number> = gate.wait()
 export const gateBlocked: Promise<number> = gate.waitBlocking(10)
 export const gateOpened: boolean = gate.open(1)
 export const gateCurrent: number | null = gate.current()
+// (Blocking on the JS thread throws WouldDeadlock; typed all the same, 1.16.)
+export const gateHere = (): number => gate.waitHere(1)
 export async function readTicks(): Promise<addon.Tick[]> {
   const seen: addon.Tick[] = []
   for await (const tick of addon.ticks(3, 2, 1)) seen.push(tick)
@@ -165,5 +167,7 @@ export const sentLater: Promise<void> = mailbox.sendLater('b')
 export const letters: AsyncIterableIterator<string> = mailbox.messages()
 export const letterStream: ReadableStream<string> = mailbox.stream()
 export const collected: Promise<string[]> = mailbox.collect()
+export const sendHere = (): void => mailbox.sendHere('c')
+export const readHere = (): string | null => mailbox.readHere()
 // @ts-expect-error a mailbox carries strings
 mailbox.send(1)

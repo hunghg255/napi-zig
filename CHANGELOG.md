@@ -64,6 +64,52 @@ what the version number covers.
   `parcel serve`. Documented in "Bundlers" in `docs/API.md` and the
   webassembly page of the guide.
 
+### Changed
+
+- **`napi.InstanceData(T)` is stable** (experimental since 1.14): a
+  release cycle without changes (`src/core/instance_data.zig` is as 1.14
+  left it) and green CI. What 1.15 added stays experimental for another
+  release: `napi.Latch(T)` / `napi.Channel(T)` (changed below),
+  `napi_extends` with generator classes, and a wasm package's `./load`,
+  `./wasm` and `./worker` exports.
+
+- **Blocking waits on a JS thread fail with `error.WouldDeadlock`**
+  instead of hanging: `napi.Latch(T).wait` / `timedWait`,
+  `napi.Channel(T).sendWait` and `Receiver.nextWait` (experimental since
+  1.15, where this was documented but not detected), as a
+  `ThreadsafeFunction`'s `callWait` and `Pending.wait` already did. Whatever
+  would end the wait - JS, a task's completion, a waker - may need the
+  very thread that blocks, so they refuse at once, whether or not they
+  would have had to wait (the mistake shows on every run, not only on
+  the unlucky one); `get`, `send`, `poll`, `pollSend`, `next` and
+  `task()` are the forms for that thread. A latch or channel is not tied
+  to an env, so napi-zig now records each env's JS thread when the addon
+  registers (its per-env state is made then rather than on first use).
+
+- **A sync generator class's `next`, `return` and `throw` call
+  `napi_get_cb_info` once again**, as before 1.15, which added a second
+  call to find the receiver (and with it the generator's state) before
+  decoding the arguments: they now decode from what the first call
+  fetched. About 4% more items per second through `for...of` under
+  Node.js 22 and Bun 1.4.5 (alternating builds in one process).
+- **Benchmarks for iterators and generator classes**: `for (countTo(1000))`
+  (`napi.Iterator`), `for (new CountGen(1000))` and `for await (new
+  RangeGen(1000))` (generator classes) in `bench/`, with what they showed
+  in `bench/README.md`; the result tables are not regenerated yet.
+
+### Fixed
+
+- **A task that cannot be made releases the handles it was to own.**
+  When `napi.Async(T).spawn` could not allocate its task (out of memory;
+  the promise rejects with `OutOfMemory`), the handles in its arguments
+  that a task owns - a `napi.Latch` (so one reference leaked from every
+  failed `Latch.task()`), a `napi.Channel` or its `Receiver`, a
+  `napi.ReadableStreamReader` - were dropped without `deinit`. They are
+  now released at once, as when the task ends: from the call to `spawn`
+  on they are the task's whatever happens. `examples/async` checks it by
+  failing each allocation of a call in turn (`failAllocation(n)` on its
+  counting allocator) and comparing the live allocations afterwards.
+
 ## [1.15.0]
 
 ### Added

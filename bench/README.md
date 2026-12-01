@@ -144,6 +144,7 @@ allow it:
 | `summarizeOrders`, `makeOrders` | plain structs with slices | `#[napi(object)]` structs with `Vec` and `String` | 100 orders of 3 line items and 2 tags. napi-zig formats strings into the call's arena; napi-rs allocates each `String` (and the two constant tags). No C version. |
 | `addAsync`, `fibAsync` | `napi.Async(T)` | `AsyncTask<T: Task>` | Both run on the libuv pool through `napi_create_async_work`; C does the same by hand. `addAsyncFn` is the napi-rs `async fn` (tokio runtime, result posted back through a thread-safe function). |
 | `callFromThread` | `napi.ThreadsafeFunction(fn (u32) void)`, `callBlocking`, thread from `napi.spawnDetached` | `ThreadsafeFunction<u32, (), u32, Status, false>`, `call(.., Blocking)`, `std::thread::spawn` | One new thread per operation, which calls back 10000 times; unbounded queue on all three sides. |
+| `countTo`, `CountGen`, `RangeGen` (1.16) | `napi.Iterator(Count)`; generator classes (`napi_iterator = .sync` / `.async`) whose `next` hook steps the same state as `countTo` / `range` | - | napi-zig only (plain JS: a `function*` for `countTo`): what a generator class costs over the iterator types. Not yet in the tables above, which predate them. |
 | `range` (async iterator) | `napi.AsyncIterator(Range)`: `next` runs on the libuv pool | `#[napi(async_iterator)]` + `AsyncGenerator`: `next` runs on the JS thread and returns a future that tokio completes | Not quite the same: napi-rs computes the item on the JS thread and only settles it through tokio, napi-zig runs the step itself on a pool thread. Both resolve one promise per item from another thread. No C version. |
 
 ## Reading them
@@ -226,6 +227,23 @@ noise line under each table). Under Node.js:
   Node.js, a tie under Bun): one step off the JS thread and one promise
   per item, ~30 k items/s on either. For many small items, yield them in
   batches.
+- **Generator classes** (1.16 rows, napi-zig only; measured apart from the
+  tables, on the same VM while it was busy, alternating builds in one
+  process). A sync generator class steps about 4.3M items/s under Node.js
+  22 (`for (new CountGen(1000))`), about 20% more than `napi.Iterator`
+  (3.5M), whose `next` checks the object's type tag on every step (a
+  private property lookup) where a class method relies on the receiver
+  check V8 does for it, as for `counter.inc()`. An async generator class
+  and `napi.AsyncIterator` are a tie when measured alternately (one step
+  on the pool and one promise per item each); on the busy VM both swung
+  between about 15k and 180k items/s from batch to batch, so a single `zig
+  build bench` run can show either far ahead. 1.15 added a second
+  `napi_get_cb_info` to every call of a sync generator's `next`, `return`
+  and `throw` (the receiver has to be found before the arguments are
+  decoded); 1.16 asks once and decodes from what it got: +4% on `for (new
+  CountGen(1000))` and on hand-written `next()` loops under Node.js 22 and
+  Bun 1.4.5 (median of 40 paired rounds; the `countTo` control row, whose
+  code did not change, moved by under 3%).
 
 Under **Bun** every Node-API call is slower than under Node.js, so the
 differences between bindings shrink: most rows are a tie, napi-zig stays

@@ -351,6 +351,8 @@ pub const live = struct {
 
     const Entry = struct {
         serial: u32,
+        /// The env's JS thread (the one that made its state).
+        thread: std.Thread.Id,
         /// Calls between `enter` and `leave`.
         calls: u32 = 0,
         /// The env is being torn down: `enter` fails.
@@ -406,10 +408,23 @@ pub const live = struct {
         find(serial).?.calls -= 1;
     }
 
+    /// On the env's JS thread.
     fn add(serial: u32) error{OutOfMemory}!void {
         lock();
         defer unlock();
-        try entries.append(config.allocator, .{ .serial = serial });
+        try entries.append(config.allocator, .{ .serial = serial, .thread = std.Thread.getCurrentId() });
+    }
+
+    /// Whether the calling thread is the JS thread of an env this addon is
+    /// loaded in (every such env has its state from registration on): a
+    /// thread that must not block on what JS would have to do (1.16). Any
+    /// thread.
+    pub fn isJsThread() bool {
+        const me = std.Thread.getCurrentId();
+        lock();
+        defer unlock();
+        for (entries.items) |entry| if (entry.thread == me) return true;
+        return false;
     }
 
     /// The env `serial` is going away: from now on `enter` fails, and once
@@ -626,6 +641,17 @@ test "live: a retired env's calls fail, a teardown waits for the calls in flight
     const serial = next_serial.fetchAdd(1, .monotonic);
     try live.add(serial);
     try std.testing.expect(live.isAlive(serial));
+    // (`add` ran here: this is the env's thread, and only this.)
+    try std.testing.expect(live.isJsThread());
+    const OtherThread = struct {
+        fn run(seen: *bool) void {
+            seen.* = live.isJsThread();
+        }
+    };
+    var seen_elsewhere = true;
+    const other_thread = try std.Thread.spawn(.{}, OtherThread.run, .{&seen_elsewhere});
+    other_thread.join();
+    try std.testing.expect(!seen_elsewhere);
     try std.testing.expect(live.enter(serial));
     // A teardown on another thread waits for the call in flight.
     const Teardown = struct {

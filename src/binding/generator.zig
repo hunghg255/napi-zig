@@ -364,12 +364,14 @@ fn Sync(comptime T: type) type {
 
         const next = wrap(struct {
             fn f(env: Env, info: c.napi_callback_info) anyerror!c.napi_value {
-                var this: c.napi_value = null;
-                try env.check(c.napi_get_cb_info(env.raw, info, null, null, &this, null));
-                const r = try receiver(env, this);
+                // (`this` and the arguments in one call to the host, 1.16:
+                // the receiver must be found before the arguments are
+                // decoded, as they are decoded for it.)
+                const call_info = try function.fetchCall(T.next, T, 0, env, info);
+                const r = try receiver(env, call_info.this);
                 var call_allocator: function.CallAllocator = .initIn(env);
                 defer call_allocator.deinit();
-                const args = try function.decodeArgs(T.next, T, env, info, call_allocator.allocator(), r.ptr);
+                const args = try function.decodeArgs(T.next, T, env, &call_info, call_allocator.allocator(), r.ptr);
                 const st = r.state;
                 if (st.done) {
                     function.abandonArgs(env, args);
@@ -381,19 +383,20 @@ fn Sync(comptime T: type) type {
 
         const ret = wrap(struct {
             fn f(env: Env, info: c.napi_callback_info) anyerror!c.napi_value {
-                const a = try async_iterator.thisAndArgument(env, info);
                 if (!has_ret) {
+                    const a = try async_iterator.thisAndArgument(env, info);
                     (try receiver(env, a.this)).state.done = true;
                     return result(env, try defined(env, a.argument), true);
                 } else {
+                    const call_info = try function.fetchCall(T.ret, T, 1, env, info);
                     var call_allocator: function.CallAllocator = .initIn(env);
                     defer call_allocator.deinit();
-                    const r = try receiver(env, a.this);
-                    const args = try function.decodeArgs(T.ret, T, env, info, call_allocator.allocator(), r.ptr);
+                    const r = try receiver(env, call_info.this);
+                    const args = try function.decodeArgs(T.ret, T, env, &call_info, call_allocator.allocator(), r.ptr);
                     const st = r.state;
                     if (st.done) {
                         function.abandonArgs(env, args);
-                        return result(env, try defined(env, a.argument), true);
+                        return result(env, try defined(env, call_info.argv[0]), true);
                     }
                     st.done = true;
                     const final = try call(st, T.ret, args);
@@ -407,19 +410,20 @@ fn Sync(comptime T: type) type {
 
         const throw = wrap(struct {
             fn f(env: Env, info: c.napi_callback_info) anyerror!c.napi_value {
-                const a = try async_iterator.thisAndArgument(env, info);
                 if (!has_throw) {
+                    const a = try async_iterator.thisAndArgument(env, info);
                     (try receiver(env, a.this)).state.done = true;
                     return env.throwValue(a.argument);
                 } else {
+                    const call_info = try function.fetchCall(T.throw, T, 1, env, info);
                     var call_allocator: function.CallAllocator = .initIn(env);
                     defer call_allocator.deinit();
-                    const r = try receiver(env, a.this);
-                    const args = try function.decodeArgs(T.throw, T, env, info, call_allocator.allocator(), r.ptr);
+                    const r = try receiver(env, call_info.this);
+                    const args = try function.decodeArgs(T.throw, T, env, &call_info, call_allocator.allocator(), r.ptr);
                     const st = r.state;
                     if (st.done) {
                         function.abandonArgs(env, args);
-                        return env.throwValue(a.argument);
+                        return env.throwValue(call_info.argv[0]);
                     }
                     return answer(env, st, try call(st, T.throw, args));
                 }
