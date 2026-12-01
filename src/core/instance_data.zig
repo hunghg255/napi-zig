@@ -1,6 +1,6 @@
 //! `InstanceData(T)`: a value of the addon's own per env - one for the
 //! main thread, one for each worker - made on first use and released with
-//! the env. (Unreleased; experimental)
+//! the env. (1.14; stable from 1.16)
 //!
 //!     const Stats = struct {
 //!         calls: u32 = 0,

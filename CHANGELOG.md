@@ -9,6 +9,13 @@ what the version number covers.
 
 ### Changed
 
+- **`napi.InstanceData(T)` is stable** (experimental since 1.14): a
+  release cycle without changes (`src/core/instance_data.zig` is as 1.14
+  left it) and green CI. What 1.15 added stays experimental for another
+  release: `napi.Latch(T)` / `napi.Channel(T)` (changed below),
+  `napi_extends` with generator classes, and a wasm package's `./load`,
+  `./wasm` and `./worker` exports.
+
 - **Blocking waits on a JS thread fail with `error.WouldDeadlock`**
   instead of hanging: `napi.Latch(T).wait` / `timedWait`,
   `napi.Channel(T).sendWait` and `Receiver.nextWait` (experimental since

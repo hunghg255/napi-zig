@@ -867,7 +867,7 @@ tham số được báo kèm đường dẫn tới nó: `lines[1].at.x: expected
 string` (phần tử mảng/tuple `[i]`, field, `napi.Record` `.key`, `napi.Map`
 `["key"]`, tag và `value` của union). Không tốn gì khi chuyển đổi thành công.
 
-**Dữ liệu riêng theo từng env (1.14, thử nghiệm):**
+**Dữ liệu riêng theo từng env (1.14, ổn định từ 1.16):**
 `napi.InstanceData(T)` giữ một giá trị `T` của addon cho mỗi env (thread
 chính, mỗi worker) - tạo khi dùng lần đầu, `T.deinit` chạy khi env tắt.
 napi-zig giữ trạng thái của chính nó bằng `napi_set_instance_data`, nên addon
@@ -1097,8 +1097,9 @@ phần API **ổn định** (quy ước export, bảng ánh xạ kiểu, các ki
 1.4 gồm cả stream, `Typed`, generic class, getter/setter tĩnh; từ 1.5 duplex
 đồng thời, `interface X<T>` chung, delay-load trên Windows -, `addAddon`,
 dynamic host binding, Bun và Deno, WebAssembly (từ 1.5), lệnh CLI) và phần
-**thử nghiệm** (`napi_extends` với generator class của 1.15; `napi-sys`, API
-typegen). Từ 1.15 generator class (`napi_iterator`) là ổn định; từ 1.13
+**thử nghiệm** (`napi_extends` với generator class, `napi.Latch(T)` /
+`napi.Channel(T)` của 1.15; `napi-sys`, API typegen). Từ 1.16
+`napi.InstanceData(T)` là ổn định; từ 1.15 generator class (`napi_iterator`) là ổn định; từ 1.13
 `throw()` của `napi.AsyncIterator` là ổn định; từ 1.12 `napi.ReadableStream` là ổn định; từ 1.11 `napi_union`, `napi_members` cho object thường, stack của nơi gọi
 trong lỗi `napi.Async`, `napi.defineClass` / `napi.defineProperties` /
 `napi.Property` / `napi.bind` và `napi_init` là ổn định; từ 1.10
@@ -1165,6 +1166,12 @@ và bản trình duyệt của gói wasm. Lịch sử thay đổi:
   lớn nên viết bằng `@Vector` (xem `examples/buffer`, nhanh hơn ~6 lần).
 
 ## Lộ trình
+
+1.16: `napi.InstanceData(T)` lên mức ổn định; các hàm chờ chặn của
+`napi.Latch(T)` / `napi.Channel(T)` gọi trên thread JS trả về
+`error.WouldDeadlock` thay vì treo; task không tạo được (hết bộ nhớ) giải
+phóng handle nó được giao (`Latch.task()`, `ReadableStreamReader`) thay vì rò
+rỉ.
 
 1.15: generator class lên mức ổn định; generator class dùng
 được với `napi_extends` ở cả hai phía (thử nghiệm: trạng thái generator được
@@ -1471,14 +1478,19 @@ and a `napi.Captured` must be handed back to JS or released (from
 after its worker has exited: `deinit` / `release` then only free
 napi-zig's memory and calls fail with `error.Closing`, #35); an addon
 must not call `napi_set_instance_data`, where napi-zig keeps its per-env
-state - `napi.InstanceData(T)` (1.14, experimental) is a typed
+state - `napi.InstanceData(T)` (1.14; stable from 1.16) is a typed
 per-env slot of its own, released with the env;
 on WebAssembly single-threaded builds have no threads, buffer arguments
 are copies (written back when the call returns), Node-API errors name only
 the status, and each load is a separate instance (see
 [docs/API.md](docs/API.md#webassembly)).
 
-**Roadmap.** Done in 1.15: generator classes are stable;
+**Roadmap.** Done in 1.16: `napi.InstanceData(T)` is stable; the
+blocking waits of `napi.Latch(T)` / `napi.Channel(T)` fail with
+`error.WouldDeadlock` on a JS thread instead of hanging; a task that
+cannot be made (out of memory) releases the handles it was given
+(`Latch.task()`, a `ReadableStreamReader`) instead of leaking them.
+Done in 1.15: generator classes are stable;
 generator classes work with `napi_extends` on either side (experimental:
 the generator state is found through the class info rather than the box
 layout); `napi.Latch(T)` and `napi.Channel(T)` wait for events without
