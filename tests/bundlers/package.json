@@ -26,5 +26,9 @@
     "vite": "8.3.8",
     "webpack": "5.112.2",
     "webpack-cli": "7.3.1"
+  },
+  "overrides": {
+    "@lezer/common": "1.5.5",
+    "@lezer/lr": "1.4.12"
   }
 }
