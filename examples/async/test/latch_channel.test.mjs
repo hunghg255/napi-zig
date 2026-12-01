@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { addon, collectUntil, eventually, gc, runtime, wasm } from '../load.mjs'
+import { addon, assertReleased, eventually, quiet, runtime, wasm } from '../load.mjs'
 
 const turns = (n) => new Promise((resolve) => setTimeout(resolve, n))
 
@@ -11,28 +11,6 @@ function within(promise, ms, what) {
     timer = setTimeout(() => reject(new Error(`${what} took longer than ${ms} ms`)), ms)
   })
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
-}
-
-/// napi-zig's live allocations once earlier tests' garbage is collected:
-/// the count has stayed the same over a few collections.
-async function quiet() {
-  let last = -1
-  for (let same = 0, round = 0; same < 5 && round < 500; round++) {
-    gc()
-    await turns(1)
-    const now = addon.liveAllocations()
-    same = now === last ? same + 1 : 0
-    last = now
-  }
-  return last
-}
-
-/// Collects garbage until napi-zig's allocator is back to `before`. Bun
-/// runs every file of a suite in one process, where other files' objects
-/// may still be finalized meanwhile: there the count may only fall.
-async function assertReleased(before) {
-  const settled = () => runtime === 'bun' ? addon.liveAllocations() <= before : addon.liveAllocations() === before
-  assert.ok(await collectUntil(settled, { timeoutMs: 10_000 }), `live allocations: ${addon.liveAllocations()}, before: ${before}`)
 }
 
 describe('napi.Latch', () => {

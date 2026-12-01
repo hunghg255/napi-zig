@@ -29,7 +29,18 @@ const CountingAllocator = struct {
 
     const vtable: std.mem.Allocator.VTable = .{ .alloc = alloc, .resize = resize, .remap = remap, .free = free };
 
+    /// Fault injection: while non-zero, the allocation this count reaches
+    /// 1 at fails (and the count is back to 0).
+    var fail_countdown = std.atomic.Value(u32).init(0);
+
     fn alloc(_: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
+        var left = fail_countdown.load(.monotonic);
+        while (left != 0) {
+            left = fail_countdown.cmpxchgWeak(left, left - 1, .monotonic, .monotonic) orelse {
+                if (left == 1) return null;
+                break;
+            };
+        }
         const memory = backing.rawAlloc(len, alignment, ret_addr) orelse return null;
         _ = live.fetchAdd(1, .monotonic);
         return memory;
@@ -52,6 +63,18 @@ const CountingAllocator = struct {
 /// How many blocks napi-zig's allocator has handed out and not got back.
 pub fn liveAllocations() f64 {
     return @floatFromInt(CountingAllocator.live.load(.monotonic));
+}
+
+/// Makes the `n`th allocation of napi-zig's allocator from now fail, on
+/// whichever thread it happens (0: none). What tests check failure paths
+/// with: does a call that runs out of memory release what it took?
+pub fn failAllocation(n: u32) void {
+    CountingAllocator.fail_countdown.store(n, .monotonic);
+}
+
+/// Whether the failure `failAllocation` set up has not happened yet.
+pub fn allocationFailurePending() bool {
+    return CountingAllocator.fail_countdown.load(.monotonic) != 0;
 }
 
 // --- async ---------------------------------------------------------------------
@@ -2082,6 +2105,9 @@ const ByteCount = struct {
 /// Reads a byte stream to the end: `{ total, chunks }`. No thread waits
 /// while JS produces the chunks.
 pub fn countBytes(alloc: std.mem.Allocator, stream: ByteStream) !napi.Async(napi.Outcome(ByteCount)) {
+    // The reader is ours until it is handed to the task (which then
+    // owns it, even if it cannot be made).
+    errdefer stream.deinit();
     const state = try alloc.create(ByteCount);
     state.* = .{};
     return .spawn(ReadLoop(napi.Bytes, ByteCount, ByteCount, ByteCount.add, ByteCount.end).run, .{ stream, state });
@@ -2105,6 +2131,7 @@ const Joined = struct {
 /// Joins a stream of strings with commas (chunks converted like any
 /// argument: a chunk that is not a string rejects with a TypeError).
 pub fn joinStrings(alloc: std.mem.Allocator, stream: TextStream) !napi.Async(napi.Outcome([]const u8)) {
+    errdefer stream.deinit();
     const state = try alloc.create(Joined);
     state.* = .{ .alloc = alloc };
     return .spawn(ReadLoop([]const u8, []const u8, Joined, Joined.add, Joined.end).run, .{ stream, state });
@@ -2150,6 +2177,7 @@ fn firstNWork(alloc: std.mem.Allocator, waker: napi.Waker, reader: ByteStream, s
 /// Reads `n` chunks, then cancels the stream with `reason` (from the pool
 /// thread) and resolves with the number read once the cancel settled.
 pub fn readFirst(alloc: std.mem.Allocator, stream: ByteStream, n: u32, reason: ?[]const u8) !napi.Async(napi.Outcome(u32)) {
+    errdefer stream.deinit();
     const state = try alloc.create(FirstN);
     state.* = .{ .want = n, .reason = reason };
     return .spawn(firstNWork, .{ stream, state });

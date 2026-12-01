@@ -1,5 +1,6 @@
 // Locates the built addon: the path handed over by the repository's test
 // runner, or the output of a standalone `zig build` in this directory.
+import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import v8 from 'node:v8'
@@ -49,4 +50,26 @@ export async function collectUntil(condition, { rounds = 40, timeoutMs = 0 } = {
     await pause(1)
   }
   return condition()
+}
+
+// napi-zig's live allocations once earlier tests' garbage is collected:
+// the count has stayed the same over a few collections.
+export async function quiet() {
+  let last = -1
+  for (let same = 0, round = 0; same < 5 && round < 500; round++) {
+    gc()
+    await pause(1)
+    const now = addon.liveAllocations()
+    same = now === last ? same + 1 : 0
+    last = now
+  }
+  return last
+}
+
+// Collects garbage until napi-zig's allocator is back to `before`. Bun
+// runs every file of a suite in one process, where other files' objects
+// may still be finalized meanwhile: there the count may only fall.
+export async function assertReleased(before) {
+  const settled = () => runtime === 'bun' ? addon.liveAllocations() <= before : addon.liveAllocations() === before
+  assert.ok(await collectUntil(settled, { timeoutMs: 10_000 }), `live allocations: ${addon.liveAllocations()}, before: ${before}`)
 }

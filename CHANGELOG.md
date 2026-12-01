@@ -22,6 +22,19 @@ what the version number covers.
   to an env, so napi-zig now records each env's JS thread when the addon
   registers (its per-env state is made then rather than on first use).
 
+### Fixed
+
+- **A task that cannot be made releases the handles it was to own.**
+  When `napi.Async(T).spawn` could not allocate its task (out of memory;
+  the promise rejects with `OutOfMemory`), the handles in its arguments
+  that a task owns - a `napi.Latch` (so one reference leaked from every
+  failed `Latch.task()`), a `napi.Channel` or its `Receiver`, a
+  `napi.ReadableStreamReader` - were dropped without `deinit`. They are
+  now released at once, as when the task ends: from the call to `spawn`
+  on they are the task's whatever happens. `examples/async` checks it by
+  failing each allocation of a call in turn (`failAllocation(n)` on its
+  counting allocator) and comparing the live allocations afterwards.
+
 ## [1.15.0]
 
 ### Added
