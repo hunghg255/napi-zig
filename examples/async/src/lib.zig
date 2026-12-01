@@ -1863,6 +1863,13 @@ pub const Gate = struct {
         return .spawn(gateBlockingWork, .{ self._latch.share(), timeout_ms });
     }
 
+    /// Blocks the JS thread on the gate - which napi-zig refuses: throws
+    /// `WouldDeadlock`, open or not (`timedWait` with `timeout_ms`).
+    pub fn waitHere(self: *Gate, timeout_ms: ?u32) !u32 {
+        const ms = timeout_ms orelse return self._latch.wait();
+        return self._latch.timedWait(@as(u64, ms) * std.time.ns_per_ms);
+    }
+
     /// Opens the gate; false if it was open already (the first value stays).
     pub fn open(self: *Gate, value: u32) bool {
         return self._latch.set(value);
@@ -1968,6 +1975,19 @@ pub const Mailbox = struct {
     /// is closed or its reader is gone.
     pub fn send(self: *Mailbox, text: []const u8) !void {
         try self._channel.send(text);
+    }
+
+    /// `sendWait` on the JS thread: throws `WouldDeadlock`, room or not.
+    pub fn sendHere(self: *Mailbox, text: []const u8) !void {
+        try self._channel.sendWait(text);
+    }
+
+    /// Takes the reader and reads it with `nextWait` on the JS thread:
+    /// throws `WouldDeadlock`, messages waiting or not (the reader goes).
+    pub fn readHere(self: *Mailbox, alloc: std.mem.Allocator) !?[]const u8 {
+        var receiver = try self._channel.receiver();
+        defer receiver.deinit();
+        return receiver.nextWait(alloc);
     }
 
     /// Resolves once there was room for `text`; waits without a thread.

@@ -69,6 +69,19 @@ describe('napi.Latch', () => {
     assert.equal(await gate.waitBlocking(1), 3)
   })
 
+  test('a blocking wait on the JS thread throws WouldDeadlock instead of hanging', async () => {
+    const gate = new addon.Gate()
+    // Not set: it would never return (nothing else could set it).
+    assert.throws(() => gate.waitHere(), { code: 'WouldDeadlock' })
+    assert.throws(() => gate.waitHere(1), { code: 'WouldDeadlock' })
+    // Set: refused all the same, so that the mistake shows every time.
+    gate.open(5)
+    assert.throws(() => gate.waitHere(), { code: 'WouldDeadlock' })
+    assert.throws(() => gate.waitHere(1_000), { code: 'WouldDeadlock' })
+    // Off the JS thread the same wait works.
+    assert.equal(await gate.waitBlocking(), 5)
+  })
+
   test('outlives the object while tasks wait, and is freed after', async () => {
     // (The first tasks make this env's pool of wakers, which it keeps.)
     await new addon.Gate().waitBlocking(0).catch(() => {})
@@ -196,6 +209,21 @@ describe('napi.Channel', () => {
     box.close()
     const got = await all
     assert.deepEqual([...got].sort(), Array.from({ length: 10 }, (_, i) => `m${i}`).sort())
+  })
+
+  test('sendWait and nextWait on the JS thread throw WouldDeadlock instead of hanging', async () => {
+    const box = new addon.Mailbox(1)
+    // Room: refused all the same.
+    assert.throws(() => box.sendHere('a'), { code: 'WouldDeadlock' })
+    box.send('a')
+    // Full: it would never return.
+    assert.throws(() => box.sendHere('b'), { code: 'WouldDeadlock' })
+    // A message waits: refused all the same (and the reader is let go).
+    assert.throws(() => box.readHere(), { code: 'WouldDeadlock' })
+    assert.throws(() => box.send('c'), { code: 'Closed' })
+    const empty = new addon.Mailbox(1)
+    // Empty: it would never return.
+    assert.throws(() => empty.readHere(), { code: 'WouldDeadlock' })
   })
 
   test('is freed once the mailbox and its reader are gone', async () => {

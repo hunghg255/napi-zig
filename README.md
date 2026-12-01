@@ -795,7 +795,8 @@ lần mang theo giá trị: `set` từ thread bất kỳ, `task()` là `napi.Asy
 nó mà không giữ thread, `poll(waker)` cho hàm work hay bước stream của bạn,
 `wait` / `timedWait` cho thread native. `napi.Channel(T)` là hàng đợi có giới
 hạn từ nhiều bên gửi (`send`, `sendWait` chặn khi đầy, `pollSend` chờ như một
-bước) tới một bên nhận; bên nhận chính là state của `napi.AsyncIterator`
+bước; từ 1.16 các hàm chặn - `wait`, `timedWait`, `sendWait`, `nextWait` - gọi
+trên thread JS trả về `error.WouldDeadlock` thay vì treo) tới một bên nhận; bên nhận chính là state của `napi.AsyncIterator`
 (`for await`), hết khi bên gửi cuối cùng `deinit` hoặc `close()`. Cả hai là
 handle đếm tham chiếu (`share()`, `deinit()`); ví dụ: `Gate`, `ticks`,
 `Mailbox` trong `examples/async`.
@@ -1320,7 +1321,8 @@ reflects over the root file's `pub` declarations at comptime:
   function of a `napi.Async` task or (1.8) a `napi.spawnOnPool` job -
   with the wakers kept for you by `napi.Latch(T)` (a one-shot event with
   a value) and `napi.Channel(T)` (a bounded queue whose receiver is an
-  async iterator; both 1.15, experimental); a
+  async iterator; both 1.15, experimental; their blocking waits fail with
+  `error.WouldDeadlock` on a JS thread from 1.16); a
   thread-safe function whose signature returns a value can be called and
   waited for (1.8: `callWait`, or `start` and then `wait` / `timedWait` /
   `poll` with a waker), awaiting a returned promise, with what JS threw

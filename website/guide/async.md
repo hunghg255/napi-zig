@@ -186,7 +186,8 @@ same every time, so two types do it for you.
 `napi.Latch(T)` is a one-shot event that carries a value. `set` it from any
 thread; `task()` is an `Async(T)` that resolves with the value, `poll(waker)`
 serves your own work function or stream step, and `wait` / `timedWait`
-block a native thread. A latch is a reference-counted handle: `share()`
+block a native thread (on a JS thread they fail with `error.WouldDeadlock`
+instead, from 1.16, as do the channel's `sendWait` and `nextWait`). A latch is a reference-counted handle: `share()`
 makes another one, and each is `deinit`ed once (a task owns the handle it
 was spawned with), so it lives as long as anyone waits on it.
 

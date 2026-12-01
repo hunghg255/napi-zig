@@ -5,6 +5,23 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
+## [Unreleased]
+
+### Changed
+
+- **Blocking waits on a JS thread fail with `error.WouldDeadlock`**
+  instead of hanging: `napi.Latch(T).wait` / `timedWait`,
+  `napi.Channel(T).sendWait` and `Receiver.nextWait` (experimental since
+  1.15, where this was documented but not detected), as a
+  `ThreadsafeFunction`'s `callWait` and `Pending.wait` already did. Whatever
+  would end the wait - JS, a task's completion, a waker - may need the
+  very thread that blocks, so they refuse at once, whether or not they
+  would have had to wait (the mistake shows on every run, not only on
+  the unlucky one); `get`, `send`, `poll`, `pollSend`, `next` and
+  `task()` are the forms for that thread. A latch or channel is not tied
+  to an env, so napi-zig now records each env's JS thread when the addon
+  registers (its per-env state is made then rather than on first use).
+
 ## [1.15.0]
 
 ### Added
