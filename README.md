@@ -106,7 +106,7 @@ xem [docs/API.md](docs/API.md#supported-versions)).
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon
 cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.15.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.16.0
 npm install
 npm run build        # -> my-addon.<platform>.node + index.d.ts
 npm test
@@ -118,7 +118,7 @@ workflow GitHub Actions (build mọi nền tảng, test, publish).
 ### Tự cấu hình
 
 ```sh
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.15.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.16.0
 ```
 
 `build.zig`:
@@ -1186,7 +1186,11 @@ và bản trình duyệt của gói wasm. Lịch sử thay đổi:
 `napi.Latch(T)` / `napi.Channel(T)` gọi trên thread JS trả về
 `error.WouldDeadlock` thay vì treo; task không tạo được (hết bộ nhớ) giải
 phóng handle nó được giao (`Latch.task()`, `ReadableStreamReader`) thay vì rò
-rỉ.
+rỉ; gói wasm có kiểu TypeScript cho `/load`, `/wasm`, `/worker`, gói chính
+re-export chúng cho pnpm, và Parcel có test như các bundler khác; bản threads
+dưới Bun dùng lại worker thay vì terminate (tránh một lỗi crash của
+JavaScriptCore khi memory dùng chung tăng kích thước); gọi `next()` của
+generator class đồng bộ nhanh hơn khoảng 4%.
 
 1.15: generator class lên mức ổn định; generator class dùng
 được với `napi_extends` ở cả hai phía (thử nghiệm: trạng thái generator được
@@ -1405,7 +1409,7 @@ Quick start:
 
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon && cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.15.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.16.0
 npm install && npm run build && npm test
 ```
 
@@ -1509,7 +1513,12 @@ the status, and each load is a separate instance (see
 blocking waits of `napi.Latch(T)` / `napi.Channel(T)` fail with
 `error.WouldDeadlock` on a JS thread instead of hanging; a task that
 cannot be made (out of memory) releases the handles it was given
-(`Latch.task()`, a `ReadableStreamReader`) instead of leaking them.
+(`Latch.task()`, a `ReadableStreamReader`) instead of leaking them; the
+wasm packages have TypeScript types for `/load`, `/wasm` and `/worker`, the
+main package re-exports them for pnpm, and Parcel is tested like the other
+bundlers; the threaded flavour reuses its workers under Bun instead of
+terminating them (avoiding a JavaScriptCore crash when a shared memory
+grows); a sync generator class's `next()` is about 4% faster.
 Done in 1.15: generator classes are stable;
 generator classes work with `napi_extends` on either side (experimental:
 the generator state is found through the class info rather than the box
