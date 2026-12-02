@@ -7,13 +7,15 @@
 import { test, describe, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, parse, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_TARGETS, PACKAGE_MANAGERS, parseTargets, render, testRunners } from '../lib/new.mjs'
 import { hostTargetId } from '../lib/targets.mjs'
+import { RUNNER_LABELS, VARIANTS, evaluate, expandMatrix, interpolate, matchArtifactPaths } from '../../tools/run-generated-ci.mjs'
+import { parseWorkflowYaml } from '../../tools/workflow-yaml.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const cli = resolve(here, '..', 'bin', 'napi-zig.mjs')
@@ -343,6 +345,109 @@ describe('napi-zig new: starting points', () => {
       assert.equal(existsSync(join(project, '.yarnrc.yml')), name === 'yarn')
       const checked = doctor(project)
       assert.deepEqual(checked.errors, [], name)
+    }
+  })
+})
+
+// The workflow as GitHub reads it (1.20): parsed as YAML, its matrices
+// expanded and its expressions evaluated by tools/run-generated-ci.mjs, the
+// runner that the repository's Generated CI workflow runs generated
+// projects' workflows with (where they run for real).
+describe('the generated workflow, read as GitHub does', () => {
+  let tmp
+  before(() => {
+    tmp = mkdtempSync(join(tmpdir(), 'napi-zig-workflow-'))
+  })
+  after(() => rmSync(tmp, { recursive: true, force: true }))
+
+  /** The parsed workflow of `napi-zig new <name> ...args`. */
+  function workflowOf(name, args = []) {
+    const result = napiZig(['new', name, '--napi-url', 'https://example.test/napi.tar.gz', ...args], tmp)
+    assert.equal(result.status, 0, result.output)
+    return parseWorkflowYaml(readFileSync(join(tmp, name, WORKFLOW), 'utf8'))
+  }
+  /** A job's runs, one per matrix combination: "<the name GitHub shows> on <runs-on>". */
+  function runs(workflow, id) {
+    const job = workflow.jobs[id]
+    return expandMatrix(job.strategy?.matrix).map((matrix) => {
+      const context = { matrix, env: workflow.env, github: { ref: 'refs/heads/main' } }
+      return `${interpolate(job.name ?? id, context)} on ${interpolate(job['runs-on'], context)}`
+    })
+  }
+
+  test('the default: every test combination on a GitHub-hosted runner, publish only on a v* tag', () => {
+    const workflow = workflowOf('wf-default')
+    assert.deepEqual(Object.keys(workflow.jobs), ['build', 'test', 'publish'])
+    assert.deepEqual(workflow.on, { push: { branches: ['main'], tags: ['v*'] }, pull_request: null })
+    assert.deepEqual(runs(workflow, 'build'), ['build on ubuntu-latest'])
+    const tests = runs(workflow, 'test')
+    // 4 systems x 3 Node.js versions, and darwin-x64 under Rosetta 2.
+    assert.equal(tests.length, 13)
+    assert.ok(tests.includes('test (ubuntu-24.04-arm, node 20) on ubuntu-24.04-arm'), tests.join('\n'))
+    assert.ok(tests.includes('test (macos-latest, node 22, x64) on macos-latest'), tests.join('\n'))
+    for (const id of Object.keys(workflow.jobs)) {
+      for (const run of runs(workflow, id)) assert.ok(RUNNER_LABELS.includes(run.split(' on ').at(-1)), run)
+    }
+    // The x64 Node.js is asked for by architecture; the others take the runner's.
+    const setupNode = workflow.jobs.test.steps.find((step) => /^actions\/setup-node@/.test(step.uses))
+    const arch = (matrix) => interpolate(setupNode.with.architecture, { matrix })
+    assert.deepEqual([arch({ arch: 'x64' }), arch({ arch: 'native' })], ['x64', ''])
+
+    const publish = workflow.jobs.publish
+    assert.equal(evaluate(publish.if, { github: { ref: 'refs/tags/v0.1.0' } }), true)
+    assert.equal(evaluate(publish.if, { github: { ref: 'refs/heads/main' } }), false)
+    assert.deepEqual(publish.permissions, { contents: 'read', 'id-token': 'write' })
+    // npm refuses provenance without "repository": named before artifacts copies it.
+    const steps = publish.steps.map((step) => step.run ?? step.uses)
+    const named = steps.findIndex((run) => run.includes('npm pkg set repository.type=git "repository.url=git+${{ github.server_url }}/${{ github.repository }}.git"'))
+    assert.ok(named > 0 && named < steps.indexOf('npx napi-zig artifacts'), steps.join('\n'))
+    assert.equal(steps.at(-1), 'npx napi-zig publish --provenance')
+  })
+
+  test('the variants CI runs, and a lone darwin-x64: runners, steps, no cache without a lockfile', () => {
+    const variants = [...Object.entries(VARIANTS).map(([variant, { args }]) => [`wf-${variant}`, args]), ['wf-mac-x64', ['--targets', 'darwin-x64']]]
+    for (const [name, args] of variants) {
+      const workflow = workflowOf(name, args)
+      for (const [id, job] of Object.entries(workflow.jobs)) {
+        for (const run of runs(workflow, id)) assert.ok(RUNNER_LABELS.includes(run.split(' on ').at(-1)), `${name}: ${run}`)
+        for (const step of job.steps) {
+          // (setup-node's cache fails without a lockfile, which a new project has not.)
+          if (/^actions\/setup-node@/.test(step.uses ?? '')) assert.equal(step.with.cache, undefined, name)
+          assert.ok(step.uses || step.run, `${name}: ${JSON.stringify(step)}`)
+        }
+      }
+      if (name === 'wf-mac-x64') assert.deepEqual(runs(workflow, 'test'), ['test (macos-latest, node 22, x64) on macos-latest'])
+    }
+  })
+
+  test("the runner's pieces: expressions, matrices, artifact paths, strict YAML", () => {
+    const context = { matrix: { os: 'macos-latest', arch: 'x64', node: 22 }, env: { ZIG: '0.17.1' }, github: { ref: 'refs/tags/v1.0.0' } }
+    assert.equal(interpolate("${{ matrix.arch != 'native' && matrix.arch || '' }}", context), 'x64')
+    assert.equal(interpolate("node ${{ matrix.node }}${{ matrix.arch != 'native' && format(', {0}', matrix.arch) || '' }}", context), 'node 22, x64')
+    assert.equal(evaluate("startsWith(github.ref, 'refs/tags/v') && !contains(matrix.os, 'WINDOWS')", context), true)
+    assert.equal(evaluate("matrix.node == '22' && env.ZIG", context), '0.17.1')
+    assert.throws(() => evaluate('secrets.X', context), /unknown context 'secrets'/)
+    // include: merged where it overwrites no original value, else a combination of its own.
+    assert.deepEqual(expandMatrix({ os: ['a', 'b'], node: [1], include: [{ os: 'a', extra: true }, { os: 'c', node: 2 }], exclude: [{ os: 'b' }] }), [
+      { os: 'a', node: 1, extra: true },
+      { os: 'c', node: 2 },
+    ])
+    assert.deepEqual(expandMatrix({ include: [{ os: 'x' }] }), [{ os: 'x' }])
+
+    const dir = join(tmp, 'artifact')
+    mkdirSync(join(dir, 'sub'), { recursive: true })
+    for (const file of ['a.node', 'b.wasm', 'b.wasm32-wasi.cjs', 'index.d.ts', 'sub/c.node', 'other.txt']) writeFileSync(join(dir, file), '')
+    assert.deepEqual(matchArtifactPaths(dir, '*.node\n*.wasm\n*.wasm32-wasi*.cjs\nindex.d.ts\nmissing.mjs\n'), ['a.node', 'b.wasm', 'b.wasm32-wasi.cjs', 'index.d.ts'])
+    assert.deepEqual(matchArtifactPaths(dir, 'sub'), ['sub/c.node'])
+
+    assert.deepEqual(parseWorkflowYaml("a: 1\nb: [x, 'y z', 2]\nc:\n  - d: |\n      line\n        more\n    e: ~\n# note\nf: \"q\\tq\" # c\n"), {
+      a: 1,
+      b: ['x', 'y z', 2],
+      c: [{ d: 'line\n  more\n', e: null }],
+      f: 'q\tq',
+    })
+    for (const text of ['a: &x 1\n', 'a: {b: 1}\n', 'a: 1\na: 2\n', 'a: >\n  x\n', 'a: b\n  c\n', 'a:\n\t- b\n']) {
+      assert.throws(() => parseWorkflowYaml(text), /YAML line \d+/, text)
     }
   })
 })

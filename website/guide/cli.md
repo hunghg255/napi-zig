@@ -297,7 +297,13 @@ good default:
    macOS runners;
 3. **publish** (on a `v*` tag): `napi-zig artifacts` and
    `napi-zig publish --provenance`, with an npm token in the `NPM_TOKEN`
-   secret.
+   secret. npm only accepts the provenance of a package whose
+   `"repository"` is the repository it is published from: from 1.20 the
+   job names its own repository in package.json when that has none.
+
+From 1.20 this repository's CI runs the generated workflow for real -
+the default and each `new` option, on every OS it tests on - so what it
+generates is known to work on GitHub Actions.
 
 From 1.19 the test matrix follows `napi.targets` (`--targets`): only the
 runners that can run a listed binary, every OS when a wasm target can

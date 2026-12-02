@@ -58,6 +58,7 @@ above it in this tree (see "Layers" in ARCHITECTURE.md).
 | `zig build test-electron` | `examples/electron`, built with each host binding, inside a real Electron; needs `npm install --no-save electron`, and a display on Linux (`xvfb-run -a zig build test-electron`); skipped without Electron unless `NAPI_ZIG_REQUIRE_RUNTIME` is set |
 | `zig build test-node test-node-dynamic -Doptimize=safe` (also `fast`, `small`) | release-mode runs; do this for anything touching memory or threads |
 | `cd cli && npm test` | the CLI: scaffolding, building, cross-compiling, packaging, publish dry-run, and the packages' declarations under every TypeScript module resolution (`cli/test/type-matrix.mjs`; arethetypeswrong too, from the root `npm install`) |
+| `node tools/run-generated-ci.mjs <variant>` | the GitHub workflow `napi-zig new` writes, run for real: the project (variants `npm`, `pnpm`, `yarn`, `yarn-berry`, `bun`, `wasm-threads`, `targets`) is generated with this checkout's CLI, and its build job, its test job's combinations for this machine and its publish job (as a dry run) run their commands here, each in a fresh copy of the project; `--jobs test`, `--actionlint <path>`, see the script's header. Needs the package manager of the variant (and network); the **Generated CI** workflow runs every variant on `ubuntu-latest` and the test job on Windows, macOS and arm64 Linux |
 | `zig build example example-dynamic -Dtarget=<triple> -Doptimize=small` | cross-compilation; CI does this for every target the CLI offers |
 | `zig build bench` | benchmarks (`cd bench/rs && cargo build --release` first to include napi-rs); `zig build bench-bun` runs them under Bun; `zig build bench-handles` measures the peak memory of converting large arrays |
 | `zig fmt --check build.zig build src examples tests bench cli/template` | formatting, as CI checks it |
@@ -94,7 +95,8 @@ cross-compiled builds, and the delay-load code path runs everywhere.
 ### Runtime versions
 
 CI pins the Bun and Deno it tests with (`BUN_VERSION` and `DENO_VERSION`
-at the top of `.github/workflows/ci.yml`), so a runtime release cannot
+at the top of `.github/workflows/ci.yml`; `BUN_VERSION` again in
+`generated-ci.yml`), so a runtime release cannot
 turn a pull request red on its own. The **Runtimes (latest)** workflow
 (`runtimes-latest.yml`) runs the same suites against the newest releases
 every Monday and can be started by hand. To bump a pin: check that

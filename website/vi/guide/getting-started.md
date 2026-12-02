@@ -220,8 +220,9 @@ npx napi-zig publish            # gói nền tảng trước, gói chính sau c�
 `npm run release` làm cả ba bước. Thực tế bạn để CI làm: workflow
 `.github/workflows/ci.yml` được sinh sẵn build mọi target trên một runner
 Linux, test binary trên Linux, macOS, Windows với Node.js 20, 22 và 24, và
-publish khi bạn push tag `v*` (cần npm automation token trong secret
-`NPM_TOKEN` của repo; publish kèm `--provenance`).
+publish khi bạn push tag `v*` (cần một npm access token có quyền publish,
+loại granular access token, trong secret `NPM_TOKEN` của repo; publish kèm
+`--provenance`).
 
 ```sh
 npm version patch          # script "version" của nó, napi-zig version, giữ npm/ cùng phiên bản
