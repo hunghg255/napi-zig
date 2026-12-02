@@ -13,7 +13,8 @@
 # one through the loader browsers use), with emnapi from devDependencies.
 {{/WASM}}
 #
-# Publishing needs an npm automation token in the NPM_TOKEN repository secret.
+# Publishing needs an npm access token that can publish the packages (a
+# granular access token) in the NPM_TOKEN repository secret.
 {{^NPM}}
 #
 # Dependencies are installed without a frozen lockfile, so that the first
@@ -159,6 +160,14 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: binaries
+      # npm only accepts the provenance statement of a package whose
+      # "repository" is this repository: without one in package.json, it
+      # names this one (artifacts copies it into the platform packages).
+      - name: Name the repository in package.json
+        run: |
+          if [ "$(npm pkg get repository)" = "{}" ]; then
+            npm pkg set repository.type=git "repository.url=git+${{ github.server_url }}/${{ github.repository }}.git"
+          fi
       - run: {{EXEC}} napi-zig artifacts
       - run: {{EXEC}} napi-zig publish --provenance
         env:
