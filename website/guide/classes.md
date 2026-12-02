@@ -497,7 +497,7 @@ fib.next()                    // { done: true }
 - JS subclasses work (`class Child extends addon.Fib {}`), and so does
   `napi_extends`, below.
 
-### Generator classes and `napi_extends` <Badge type="warning" text="experimental, 1.15" />
+### Generator classes and `napi_extends` <Badge type="tip" text="1.15; stable from 1.18" />
 
 A generator class can extend a class, be extended, or both, with
 `napi_extends` as for any class. From `examples/class`, whose `Fib` is the

@@ -5,6 +5,41 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
+## [Unreleased]
+
+### Changed
+
+- **`for await` over an async iterator is several times faster.** Each
+  step of a `napi.AsyncIterator` (and so of an async generator class and
+  a `napi.ReadableStream`) used to be a full round trip through the
+  thread pool - a pool thread woken for the step, the JS thread woken for
+  its result - about 30 us per item whatever the step did. Now the pool
+  thread that ran a step posts its result through a thread-safe function
+  and waits up to 50 us, spinning, for the next step, which the JS thread
+  hands over without queueing work; when the consumer asks at once, the
+  next result usually arrives before the JS thread sleeps. `for await
+  (range(1000))`, alternating the 1.17 and new builds in one process:
+  33k -> 268k items/s under Node.js 22, 26k -> 66k under Bun 1.4.4
+  (napi-rs 3: 28k and 32k; bench/README.md). The wait is bounded: never
+  after the end, an error or `.pending`; after a wait in vain the next 1,
+  2, 4 ... 64 steps do not wait (a slow consumer pays no extra CPU); at
+  most two pool threads wait in the process (one with two CPUs, none
+  with one), and a thread goes back to the pool after 128 steps, so other
+  pool work (file system calls, `napi.Async` tasks) keeps its turn. The
+  order of steps and results, read-ahead and backpressure, `return()` /
+  `throw()`, `napi.Poll` / `napi.Waker` and when `deinit` runs are
+  unchanged; a step's allocator is now one arena per iterator, reset after
+  each item. Natively only: WebAssembly queues every step, as before.
+
+- **`napi.Latch(T)`, `napi.Channel(T)` and `napi_extends` with generator
+  classes are stable** (experimental since 1.15): a release without
+  changes (1.16 was the last to change them; 1.17 did not touch
+  `latch.zig`, `channel.zig`, `generator.zig` or the class code). The faster async
+  iterator steps above run under async generator classes and a channel's
+  receiver too, without changing their contract. The wasm packages'
+  `./load`, `./wasm` and `./worker` exports stay experimental (1.17
+  changed their declarations).
+
 ## [1.17.0]
 
 ### Added

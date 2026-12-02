@@ -54,7 +54,7 @@ const io = std.Io.Threaded.global_single_threaded.io();
 
 /// A one-shot event that carries a `T` (`void` for none). `T` is copied
 /// as it is: memory it points to must stay valid while the latch may hand
-/// it out. (1.15, experimental)
+/// it out. (1.15; stable from 1.18)
 pub fn Latch(comptime T: type) type {
     return struct {
         shared: *Shared,

@@ -178,7 +178,7 @@ await Promise.all(waiting) // [7, 7, ...] - 100 tasks, never more than 4 threads
 [`examples/async`](https://github.com/hunghg255/napi-zig/blob/main/examples/async/src/lib.zig)
 is a complete version with failure and reset.
 
-### Ready-made: `napi.Latch` and `napi.Channel` (1.15, experimental)
+### Ready-made: `napi.Latch` and `napi.Channel` (1.15; stable from 1.18)
 
 The bookkeeping above - a lock, a list of wakers, waking them all - is the
 same every time, so two types do it for you.
