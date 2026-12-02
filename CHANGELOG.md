@@ -5,6 +5,39 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
+## [Unreleased]
+
+### Added
+
+- **`napi-zig build --watch` stops when an IPC parent disconnects**: started
+  from Node.js with an IPC channel (`child_process.fork`), the watch stops
+  and cleans up when the parent disconnects (or exits) - the way to stop it
+  from a script on Windows, where Node.js cannot send a child Ctrl+C. Ctrl+Break
+  and closing the console window stop it cleanly on Windows too.
+
+### Fixed
+
+- **`napi-zig build --watch` no longer misses changes Zig's watcher
+  misses.** On macOS, Zig 0.17's watcher listens (a new FSEvents stream
+  "since now") only while it waits, so a file written during a build or
+  the moment one ended - an edit saved right after a failed build, say -
+  was never rebuilt. The CLI now also watches the project's `*.zig`,
+  `*.zon` and C files with `fs.watch` in Zig's mode and notes their mtime
+  and size when each round starts; when Zig is idle 1.5 s after a change
+  and a file differs from the start of the last round, it restarts
+  `zig build --watch`. A change Zig saw never causes a restart. The test's
+  macOS re-save workaround and the documented caveat are gone, and a test
+  with a stand-in Zig whose watcher never fires covers the recovery on
+  Linux and macOS.
+- **`napi-zig build --watch` on Windows**: stopping or restarting Zig ends
+  the whole process tree (`taskkill /T`): `zig.exe` runs the build runner
+  as a child process there (elsewhere zig execs it), which `kill()` left
+  running, watching and holding the CLI's pipes, so `stop()` could hang
+  (Ctrl+C reaches every process on the console, so it did not).
+  Removing the watch prefixes retries while Windows still holds a file.
+  The watch tests now run on Windows in CI (stopped through the IPC
+  channel).
+
 ## [1.19.0]
 
 ### Added

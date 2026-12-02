@@ -221,13 +221,22 @@ good build stay, and the next change is built as usual. Ctrl+C stops it.
   `zig build` after each change. `NAPI_ZIG_WATCH=node` picks that mode.
   When `build.zig` itself stops compiling, Zig cannot watch either: the CLI
   starts it again on the next change to the project's files.
+- Zig's watcher can miss a change: on macOS it does not listen while a
+  build runs, nor for a moment after one ends. So the CLI watches the
+  project's own files (as above) in Zig's mode too (1.20), and when Zig has
+  not started a build 1.5 s after one of them changed, it restarts
+  `zig build --watch`, which builds the files as they are now (with a warm
+  cache). A change Zig saw never leads to a restart.
+- Ctrl+C or SIGTERM stops it (Ctrl+Break on Windows), and so does the
+  parent disconnecting when it was started with an IPC channel
+  (`child_process.fork`), which is how a script stops it on Windows.
 
 New projects (1.18) have it as `npm run dev`:
 `"dev": "napi-zig build --watch --debug --run \"node --test\""`.
 
 The CLI's tests drive a real project through a change, a compile error and
-its fix, in both modes, on Linux and macOS. Zig's watcher works on Windows
-as well, but the loop is not tested there yet.
+its fix, in both modes and with a stand-in Zig whose watcher misses every
+change, on Linux, macOS and Windows (not the stand-in there).
 
 ## Checking the setup
 
