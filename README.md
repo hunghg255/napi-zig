@@ -1037,19 +1037,25 @@ thao tác mỗi giây (trung vị):
 
 | | napi-zig | C (Node-API) | napi-rs 3 |
 | --- | ---: | ---: | ---: |
-| `add(1, 2)` | 20.9M | 29.7M | 14.5M |
-| `greet('napi-zig')` | 11.1M | 7.0M | 5.5M |
-| `counter.inc()` (method) | 16.0M | 20.2M | 4.4M |
-| `sumBuffer(64 KiB)` (`@Vector`) | 593.5k | 334.5k | 155.7k |
-| `upperAscii` (chuỗi UTF-8 64 KiB vào và ra) | 9.1k | 5.2k | 7.3k |
-| `new Particle(x, y, z)` (tạo + GC) | 816.4k | 1.3M | 606.5k |
-| `summarizeOrders` (100 object lồng nhau) | 8.8k | - | 5.8k |
-| `await addAsync(1, 2)` | 36.8k | 37.2k | 36.4k |
-| thread-safe function, mỗi lần gọi | 1.7M | 1.8M | 1.3M |
+| `add(1, 2)` | 21.2M | 28.4M | 13.7M |
+| `greet('napi-zig')` | 9.6M | 6.5M | 5.6M |
+| `counter.inc()` (method) | 16.8M | 19.5M | 4.1M |
+| `sumBuffer(64 KiB)` (`@Vector`) | 568.6k | 336.0k | 153.3k |
+| `upperAscii` (chuỗi UTF-8 64 KiB vào và ra) | 8.6k | 5.2k | 7.1k |
+| `new Particle(x, y, z)` (tạo + GC) | 702.6k | 1.5M | 605.6k |
+| `summarizeOrders` (100 object lồng nhau) | 8.1k | - | 5.5k |
+| `await addAsync(1, 2)` | 18.3k | 18.1k | 18.9k |
+| thread-safe function, mỗi lần gọi | 1.9M | 2.2M | 1.4M |
+| `for await` trên async iterator, mỗi item | 223.9k | - | 18.5k |
 
 `for await` trên một async iterator (1000 item, mỗi bước chạy trên thread
-pool) từ 1.18 đạt khoảng 260k item mỗi giây dưới Node.js (1.17: khoảng 33k;
-napi-rs 3: khoảng 28k) - xem bench/README.md.
+pool) từ 1.18 nhanh hơn khoảng 8 lần so với 1.17 dưới Node.js. Từ 1.19
+`napi.Sink` và `napi.Duplex` chạy các bước theo cùng cách: vòng lặp
+`await writer.write()` từ khoảng 18k lên 185k chunk mỗi giây, một transform
+qua `pipeThrough` từ khoảng 7k lên 66k (Node.js, chạy xen kẽ bản 1.18 và
+1.19 trong một process) - xem bench/README.md. Các số trong bảng đo trên
+một VM mà lúc đo việc đánh thức thread chậm hơn các lần trước (mọi bên như
+nhau), nên hãy so sánh trong cùng một hàng.
 
 Chi phí gọi hàm cách C viết tay khoảng 30% (napi-zig kiểm tra kiểu/khoảng
 giá trị của mọi đối số) và nhanh hơn hoặc ngang napi-rs 3 ở hầu hết các
