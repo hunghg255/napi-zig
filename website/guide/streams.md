@@ -346,6 +346,23 @@ Blocking steps hold a pool thread each; return `napi.Poll` from `next` /
 `write` with a `napi.Waker` to wait without one. `pipe()` (blocking) and
 `channel()` (polling) in `examples/async` are complete implementations.
 
+### How fast chunks move <Badge type="tip" text="1.19" />
+
+Each step of a sink or duplex - a write, a read, a close - runs on the
+thread pool, and used to cost a full round trip there: about 30 us when
+the threads have to wake up for it, however little the step did. From
+1.19 the streams run their steps like async iterators do (see *How fast
+items come* above): the pool thread that ran a step waits a little for
+the next one, so a loop of `await writer.write()`, `pipeThrough` or
+`pipeline` through a duplex, or a `for await` over its readable side
+hands each step straight to that thread. A transform, which takes up to
+three steps per chunk, gains the most. Under Node.js on a 4-core machine,
+a write loop went from about 18k to 185k chunks per second and a transform
+through `pipeThrough` from about 7k to 66k (Bun: about 9x and 10x). The same bounds
+apply (at most two waiting pool threads, back-off after a wait in vain,
+never after an error, a `.pending` step or the end), and nothing changes
+in what you write.
+
 ## Reading a JS `ReadableStream` from Zig
 
 A parameter of type `napi.ReadableStreamReader(T)` locks a JS stream and

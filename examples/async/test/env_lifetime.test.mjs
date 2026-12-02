@@ -216,6 +216,37 @@ describe('a wait on a call whose env goes away (#44)', () => {
   }
 })
 
+describe('an async iterator reading ahead when its env goes away (1.19)', () => {
+  // An endless producer read ahead of a `for await` in a worker. The
+  // teardown can no longer keep what a step produces; before 1.19 the
+  // result was dropped and the next step queued, for as long as the
+  // producer went on, so that the worker never finished exiting (Node.js
+  // and Bun spun in their teardown). Next to it a plain iterator read as
+  // fast as it comes, whose pool thread waits for its next step (1.18) as
+  // the env goes: a result it posted then may never be dispatched (Bun
+  // drops it), which before 1.19 kept the iterator - its deinit never
+  // ran - in about one round in four under Bun. (Deno runs no finalizer
+  // of a worker's objects at its teardown: no deinit to wait for there.)
+  const released = !wasm && runtime !== 'deno'
+  for (const terminate of [false, true]) {
+    test(`the worker ${terminate ? 'is terminated' : 'exits'} while it reads`, { timeout: 60_000 }, async () => {
+      const base = addon.liveAsyncIterators()
+      for (let round = 0; round < 10; round++) {
+        await inWorker(`
+          let n = 0
+          for (const it of [addon.countTo(4_000_000_000, 8), addon.squares(60_000)]) (async () => {
+            for await (const value of it) {
+              if (++n !== 200) continue
+              parentPort.postMessage('reading')
+              ${terminate ? '' : `setTimeout(() => process.exit(0), ${round % 3})`}
+            }
+          })()`, { terminate })
+        if (released) await eventually(() => addon.liveAsyncIterators() <= base, `the worker's iterator released (round ${round})`, 10_000)
+      }
+    })
+  }
+})
+
 describe('napi.InstanceData(T)', () => {
   test('is made on first use, kept, replaced and taken', () => {
     const [label, hits] = addon.envHit()

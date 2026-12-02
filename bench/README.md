@@ -46,112 +46,117 @@ table says how much the runs disagreed.
 
 ## Results
 
-Five runs each of `zig build bench -- --batch-ms 100 --batches 11 --json
-bench/results/node-N.json` and the same with `bench-bun`, alternating, on
-one machine; the raw runs are in `results/`. (The napi-rs 2.16 numbers of
+Ten runs each of `zig build bench -- --batch-ms 100 --batches 11 --json
+bench/results/node-N.json` and the same with `bench-bun` (Bun 1.4.5, the
+version CI pins), alternating, on one machine with nothing else running
+(load average 1.1-1.6 during the runs, the benchmark's own threads); the
+raw runs are in `results/`, all from napi-zig 1.19. This VM was noisier
+than for the previous tables (a run's median 3-4% from the merged one,
+against 2%), and waking threads was slower: a round trip through the
+thread pool (`await addAsync`) took ~55 us against ~27 us then, on every
+side alike, so the async rows are lower across the board than in earlier
+versions of this page. Compare within a row. (The napi-rs 2.16 numbers of
 earlier versions of this page are not carried over.)
 
 ### Node.js
 
 <!-- results:node -->
 Node.js v22.23.5, Zig 0.17.1, napi-rs 3.16.3 (rustc 1.97.0); linux-x64, Intel(R) Xeon(R) Processor @ 2.10GHz, 4 cores, 16 GiB; 2026-12-02.
-Operations per second, higher is better: the median of 5 runs (each the median of 11 batches of ~100 ms after a warm-up), best batch in parentheses.
+Operations per second, higher is better: the median of 10 runs (each the median of 11 batches of ~100 ms after a warm-up), best batch in parentheses.
 
 | Workload | plain JS | napi-zig | C (Node-API) | napi-rs |
 | --- | ---: | ---: | ---: | ---: |
 | **Calls and conversions** | | | | |
-| `add(1, 2)` - call overhead | 587.7M (648.4M) | 20.9M (23.6M) | 29.7M (33.9M) | 14.5M (15.5M) |
-| `greet('napi-zig')` - short string in, string out | 159.3M (172.8M) | 11.1M (11.9M) | 7.0M (7.9M) | 5.5M (6.3M) |
-| `midpoint(a, b)` - objects in, object out | 180.5M (202.0M) | 2.4M (2.6M) | 2.7M (2.9M) | 2.3M (2.5M) |
-| `sumArray(1000 numbers)` - array conversion | 1.5M (1.6M) | 32.1k (36.5k) | 35.3k (38.9k) | 30.9k (34.4k) |
-| `sumArray(1M numbers)` - large array in | 1.4k (1.5k) | 29 (32) | 32 (36) | 30 (34) |
-| `makeArray(1M)` - large array out | 225 (250) | 14 (17) | 14 (17) | - |
-| `fib(25)` - CPU-bound | 1.4k (1.5k) | 4.4k (4.8k) | 4.4k (4.9k) | 4.3k (4.7k) |
-| `counter.inc()` - method call on a class instance | 129.1M (153.0M) | 16.0M (17.5M) | 20.2M (21.6M) | 4.4M (4.8M) |
+| `add(1, 2)` - call overhead | 552.2M (612.8M) | 21.2M (23.1M) | 28.4M (30.7M) | 13.7M (14.6M) |
+| `greet('napi-zig')` - short string in, string out | 156.2M (171.0M) | 9.6M (10.9M) | 6.5M (7.2M) | 5.6M (5.9M) |
+| `midpoint(a, b)` - objects in, object out | 178.8M (191.5M) | 2.3M (2.5M) | 2.6M (2.8M) | 2.1M (2.3M) |
+| `sumArray(1000 numbers)` - array conversion | 1.4M (1.5M) | 32.1k (35.1k) | 33.3k (36.0k) | 30.7k (33.0k) |
+| `sumArray(1M numbers)` - large array in | 1.2k (1.5k) | 28 (30) | 31 (35) | 30 (32) |
+| `makeArray(1M)` - large array out | 211 (242) | 12 (16) | 13 (17) | - |
+| `fib(25)` - CPU-bound | 1.3k (1.4k) | 4.5k (4.8k) | 4.4k (4.7k) | 4.2k (4.5k) |
+| `counter.inc()` - method call on a class instance | 126.7M (153.6M) | 16.8M (18.5M) | 19.5M (20.6M) | 4.1M (4.5M) |
 | **Binary data** | | | | |
-| `sumBuffer(64 B)` - zero-copy Buffer | 10.9M (13.6M) | 19.1M (21.2M) | 25.2M (27.7M) | 7.1M (7.7M) |
-| `sumBuffer(64 KiB)` - a tight loop over bytes | 14.8k (16.1k) | 593.5k (650.5k) | 334.5k (379.0k) | 155.7k (176.0k) |
-| `sumBufferScalar(64 KiB)` - the same loop without @Vector (napi-zig only) | - | 87.4k (96.3k) | - | - |
-| `sumFloat64(8192 doubles)` - zero-copy Float64Array, ordered sum | 170.7k (197.4k) | 173.7k (195.9k) | 176.0k (192.0k) | 173.5k (191.9k) |
+| `sumBuffer(64 B)` - zero-copy Buffer | 10.8M (13.2M) | 20.1M (21.9M) | 24.0M (26.9M) | 6.9M (7.5M) |
+| `sumBuffer(64 KiB)` - a tight loop over bytes | 14.2k (15.8k) | 568.6k (619.0k) | 336.0k (355.7k) | 153.3k (163.6k) |
+| `sumBufferScalar(64 KiB)` - the same loop without @Vector (napi-zig only) | - | 83.7k (91.4k) | - | - |
+| `sumFloat64(8192 doubles)` - zero-copy Float64Array, ordered sum | 170.4k (184.2k) | 172.8k (181.7k) | 174.2k (181.9k) | 165.8k (175.4k) |
 | **Strings** | | | | |
-| `utf8Length(64 KiB)` - large UTF-8 string in (multi-byte) | 98.9k (107.7k) | 18.0k (19.8k) | 18.2k (20.2k) | 18.1k (20.4k) |
-| `upperAscii(64 KiB)` - large UTF-8 string in and out | 8.6k (9.8k) | 9.1k (9.8k) | 5.2k (5.9k) | 7.3k (7.9k) |
+| `utf8Length(64 KiB)` - large UTF-8 string in (multi-byte) | 92.0k (100.0k) | 17.1k (19.2k) | 17.3k (18.6k) | 17.1k (18.8k) |
+| `upperAscii(64 KiB)` - large UTF-8 string in and out | 8.3k (8.9k) | 8.6k (9.2k) | 5.2k (5.5k) | 7.1k (7.5k) |
 | **Objects and classes** | | | | |
-| `new Particle(x, y, z)` - class construction + GC/finalization churn | 74.3M (80.3M) | 816.4k (953.2k) | 1.3M (2.3M) | 606.5k (1.3M) |
-| `summarizeOrders(100 orders)` - nested objects and arrays in | 982.7k (1.1M) | 8.8k (9.7k) | - | 5.8k (6.4k) |
-| `makeOrders(100)` - nested objects and arrays out | 101.0k (107.1k) | 4.5k (5.0k) | - | 4.0k (4.5k) |
+| `new Particle(x, y, z)` - class construction + GC/finalization churn | 60.5M (78.9M) | 702.6k (1.4M) | 1.5M (2.1M) | 605.6k (1.2M) |
+| `summarizeOrders(100 orders)` - nested objects and arrays in | 950.1k (1.0M) | 8.1k (9.0k) | - | 5.5k (6.0k) |
+| `makeOrders(100)` - nested objects and arrays out | 95.6k (104.2k) | 4.2k (4.7k) | - | 3.9k (4.2k) |
 | **Async and threads** | | | | |
-| `await addAsync(1, 2)` - one task round trip at a time (napi-rs: AsyncTask) | - | 36.8k (39.4k) | 37.2k (39.7k) | 36.4k (40.2k) |
-| `await addAsyncFn(1, 2)` - the same as a napi-rs `async fn` (tokio) | - | - | - | 30.7k (34.0k) |
-| `100 x addAsync(1, 2)` - tasks in flight together, per task | - | 72.3k (95.2k) | 72.9k (109.6k) | 66.6k (88.1k) |
-| `100 x addAsyncFn(1, 2)` - the same as a napi-rs `async fn`, per task | - | - | - | 152.6k (166.1k) |
-| `8 x fibAsync(25)` - CPU-bound tasks on the pool, per task | - | 11.8k (14.3k) | 11.0k (14.2k) | 10.2k (14.1k) |
-| `callFromThread(10000, cb)` - thread-safe function calls from a native thread, per call | - | 1.7M (3.0M) | 1.8M (3.0M) | 1.3M (1.8M) |
-| `for await (range(1000))` - async iterator, each step off the JS thread, per item | 7.2M (7.4M) | 260.6k (412.2k) | - | 28.2k (32.0k) |
-| `for await (new RangeGen(1000))` - the same through an async generator class (napi-zig only), per item | - | 239.8k (291.5k) | - | - |
+| `await addAsync(1, 2)` - one task round trip at a time (napi-rs: AsyncTask) | - | 18.3k (25.5k) | 18.1k (25.9k) | 18.9k (26.2k) |
+| `await addAsyncFn(1, 2)` - the same as a napi-rs `async fn` (tokio) | - | - | - | 18.9k (25.5k) |
+| `100 x addAsync(1, 2)` - tasks in flight together, per task | - | 93.4k (158.1k) | 99.2k (159.0k) | 81.5k (137.7k) |
+| `100 x addAsyncFn(1, 2)` - the same as a napi-rs `async fn`, per task | - | - | - | 144.5k (170.3k) |
+| `8 x fibAsync(25)` - CPU-bound tasks on the pool, per task | - | 9.2k (12.3k) | 9.1k (13.9k) | 8.4k (12.7k) |
+| `callFromThread(10000, cb)` - thread-safe function calls from a native thread, per call | - | 1.9M (2.7M) | 2.2M (3.1M) | 1.4M (2.3M) |
+| `for await (range(1000))` - async iterator, each step off the JS thread, per item | 8.4M (9.3M) | 223.9k (435.1k) | - | 18.5k (23.5k) |
+| `for await (new RangeGen(1000))` - the same through an async generator class (napi-zig only), per item | - | 219.1k (419.1k) | - | - |
+| **Streams** | | | | |
+| `await writer.write(n) x 1000` - napi.Sink, each write on the pool (JS: a WritableStream), per chunk | 1.4M (1.6M) | 167.7k (226.4k) | - | - |
+| `pipeThrough(doubler()) x 1000` - transform napi.Duplex, each step on the pool (JS: a TransformStream), per chunk | 367.9k (490.8k) | 59.7k (76.9k) | - | - |
+| `pipeThrough(echo()) x 1000` - concurrent napi.Duplex, reads and writes on two pool threads (napi-zig only), per chunk | - | 75.0k (102.0k) | - | - |
 | **Iterators** | | | | |
-| `for (countTo(1000))` - sync iterator (napi.Iterator; JS: function*), per item | 75.4M (81.1M) | 4.1M (4.5M) | - | - |
-| `for (new CountGen(1000))` - the same through a sync generator class (napi-zig only), per item | - | 3.9M (4.4M) | - | - |
+| `for (countTo(1000))` - sync iterator (napi.Iterator; JS: function*), per item | 71.8M (81.4M) | 3.8M (4.5M) | - | - |
+| `for (new CountGen(1000))` - the same through a sync generator class (napi-zig only), per item | - | 3.9M (4.3M) | - | - |
 
-Run-to-run noise: a run's median is typically 2% away from the merged one (the median over cells of the median deviation; 5% at the 90th percentile).
+Run-to-run noise: a run's median is typically 3% away from the merged one (the median over cells of the median deviation; 8% at the 90th percentile).
 <!-- /results:node -->
-
-The two `for await` rows were re-measured for 1.18 (napi-zig 1.18,
-napi-rs 3.16.3; same machine, five runs with `--filter 'range|RangeGen'
---batch-ms 100 --batches 11`, load average about 1.4 from other work):
-they are not in `results/`, so `table.mjs` regenerating the tables from
-there brings back the 1.17 numbers (napi-zig 34.7k and 33.9k, napi-rs
-30.2k). See *Async iterators* below.
 
 ### Bun
 
 Only implementations that load in Bun are shown.
 
 <!-- results:bun -->
-Bun 1.4.4, Zig 0.17.1, napi-rs 3.16.3 (rustc 1.97.0); linux-x64, Intel(R) Xeon(R) Processor @ 2.10GHz, 4 cores, 16 GiB; 2026-12-02.
-Operations per second, higher is better: the median of 5 runs (each the median of 11 batches of ~100 ms after a warm-up), best batch in parentheses.
+Bun 1.4.5, Zig 0.17.1, napi-rs 3.16.3 (rustc 1.97.0); linux-x64, Intel(R) Xeon(R) Processor @ 2.10GHz, 4 cores, 16 GiB; 2026-12-02.
+Operations per second, higher is better: the median of 10 runs (each the median of 11 batches of ~100 ms after a warm-up), best batch in parentheses.
 
 | Workload | plain JS | napi-zig | C (Node-API) | napi-rs |
 | --- | ---: | ---: | ---: | ---: |
 | **Calls and conversions** | | | | |
-| `add(1, 2)` - call overhead | 1.38G (1.51G) | 9.7M (10.5M) | 14.6M (16.1M) | 8.2M (9.4M) |
-| `greet('napi-zig')` - short string in, string out | 1.49G (1.55G) | 5.3M (5.8M) | 5.5M (5.9M) | 4.5M (4.8M) |
-| `midpoint(a, b)` - objects in, object out | 990.4M (1.26G) | 2.5M (2.7M) | 3.1M (3.3M) | 1.9M (2.1M) |
-| `sumArray(1000 numbers)` - array conversion | 1.5M (1.7M) | 63.9k (69.0k) | 74.4k (81.4k) | 57.3k (64.2k) |
-| `sumArray(1M numbers)` - large array in | 1.4k (1.6k) | 57 (61) | 74 (80) | 61 (67) |
-| `makeArray(1M)` - large array out | 633 (808) | 46 (52) | 57 (65) | - |
-| `fib(25)` - CPU-bound | 2.2k (2.4k) | 4.5k (4.9k) | 4.5k (4.9k) | 4.3k (4.8k) |
-| `counter.inc()` - method call on a class instance | 905.1M (1.03G) | 9.8M (11.3M) | 11.5M (13.3M) | 4.2M (4.5M) |
+| `add(1, 2)` - call overhead | 1.31G (1.47G) | 9.5M (10.4M) | 13.1M (15.4M) | 7.7M (8.6M) |
+| `greet('napi-zig')` - short string in, string out | 1.43G (1.52G) | 5.1M (5.5M) | 5.2M (5.8M) | 3.7M (4.7M) |
+| `midpoint(a, b)` - objects in, object out | 948.9M (1.20G) | 2.3M (2.7M) | 2.8M (3.1M) | 1.8M (2.0M) |
+| `sumArray(1000 numbers)` - array conversion | 1.4M (1.6M) | 68.3k (74.0k) | 77.4k (82.5k) | 64.6k (68.5k) |
+| `sumArray(1M numbers)` - large array in | 1.4k (1.5k) | 60 (66) | 81 (87) | 64 (72) |
+| `makeArray(1M)` - large array out | 481 (737) | 38 (46) | 50 (55) | - |
+| `fib(25)` - CPU-bound | 2.1k (2.5k) | 4.4k (4.7k) | 4.3k (4.6k) | 4.3k (4.6k) |
+| `counter.inc()` - method call on a class instance | 818.9M (955.3M) | 9.4M (10.6M) | 9.6M (11.7M) | 3.8M (4.3M) |
 | **Binary data** | | | | |
-| `sumBuffer(64 B)` - zero-copy Buffer | 31.4M (35.4M) | 7.6M (8.4M) | 9.9M (10.5M) | 4.1M (4.4M) |
-| `sumBuffer(64 KiB)` - a tight loop over bytes | 31.0k (33.8k) | 543.1k (613.0k) | 338.9k (372.2k) | 155.8k (169.7k) |
-| `sumBufferScalar(64 KiB)` - the same loop without @Vector (napi-zig only) | - | 88.4k (95.4k) | - | - |
-| `sumFloat64(8192 doubles)` - zero-copy Float64Array, ordered sum | 154.4k (166.7k) | 175.1k (186.7k) | 173.6k (191.0k) | 168.2k (180.6k) |
+| `sumBuffer(64 B)` - zero-copy Buffer | 22.4M (33.5M) | 7.0M (8.3M) | 9.4M (10.5M) | 3.8M (4.2M) |
+| `sumBuffer(64 KiB)` - a tight loop over bytes | 25.1k (33.9k) | 536.9k (564.4k) | 330.9k (348.8k) | 141.5k (160.1k) |
+| `sumBufferScalar(64 KiB)` - the same loop without @Vector (napi-zig only) | - | 83.2k (89.2k) | - | - |
+| `sumFloat64(8192 doubles)` - zero-copy Float64Array, ordered sum | 140.6k (170.1k) | 169.8k (181.2k) | 170.0k (180.4k) | 162.1k (179.4k) |
 | **Strings** | | | | |
-| `utf8Length(64 KiB)` - large UTF-8 string in (multi-byte) | 285.1k (309.5k) | 49.1k (55.0k) | 57.9k (64.2k) | 56.6k (58.9k) |
-| `upperAscii(64 KiB)` - large UTF-8 string in and out | 6.4k (6.9k) | 12.7k (14.4k) | 8.8k (9.7k) | 10.5k (11.9k) |
+| `utf8Length(64 KiB)` - large UTF-8 string in (multi-byte) | 262.4k (298.7k) | 45.7k (50.8k) | 55.0k (59.4k) | 54.9k (58.7k) |
+| `upperAscii(64 KiB)` - large UTF-8 string in and out | 6.0k (6.6k) | 11.8k (13.0k) | 8.3k (9.0k) | 9.6k (11.0k) |
 | **Objects and classes** | | | | |
-| `new Particle(x, y, z)` - class construction + GC/finalization churn | 69.7M (76.9M) | 632.7k (817.7k) | 1.5M (1.9M) | 630.5k (933.8k) |
-| `summarizeOrders(100 orders)` - nested objects and arrays in | 856.0k (939.5k) | 6.8k (7.5k) | - | 5.5k (6.0k) |
-| `makeOrders(100)` - nested objects and arrays out | 108.9k (122.1k) | 5.1k (5.9k) | - | 3.7k (4.1k) |
+| `new Particle(x, y, z)` - class construction + GC/finalization churn | 63.4M (82.9M) | 561.2k (817.4k) | 1.3M (1.7M) | 566.1k (711.3k) |
+| `summarizeOrders(100 orders)` - nested objects and arrays in | 764.9k (870.7k) | 6.3k (6.8k) | - | 5.2k (6.0k) |
+| `makeOrders(100)` - nested objects and arrays out | 90.9k (110.1k) | 4.9k (5.4k) | - | 3.5k (3.8k) |
 | **Async and threads** | | | | |
-| `await addAsync(1, 2)` - one task round trip at a time (napi-rs: AsyncTask) | - | 28.8k (33.1k) | 29.0k (31.1k) | 29.0k (32.3k) |
-| `await addAsyncFn(1, 2)` - the same as a napi-rs `async fn` (tokio) | - | - | - | 32.9k (38.7k) |
-| `100 x addAsync(1, 2)` - tasks in flight together, per task | - | 957.8k (1.0M) | 1.1M (1.2M) | 793.9k (894.2k) |
-| `100 x addAsyncFn(1, 2)` - the same as a napi-rs `async fn`, per task | - | - | - | 162.6k (172.8k) |
-| `8 x fibAsync(25)` - CPU-bound tasks on the pool, per task | - | 14.2k (16.2k) | 14.1k (15.6k) | 13.8k (15.4k) |
-| `callFromThread(10000, cb)` - thread-safe function calls from a native thread, per call | - | 2.5M (2.9M) | 2.9M (3.1M) | 1.8M (2.3M) |
-| `for await (range(1000))` - async iterator, each step off the JS thread, per item | 14.5M (15.2M) | 64.4k (72.2k) | - | 31.7k (35.2k) |
-| `for await (new RangeGen(1000))` - the same through an async generator class (napi-zig only), per item | - | 63.9k (82.3k) | - | - |
+| `await addAsync(1, 2)` - one task round trip at a time (napi-rs: AsyncTask) | - | 14.6k (25.7k) | 15.3k (22.1k) | 14.4k (20.7k) |
+| `await addAsyncFn(1, 2)` - the same as a napi-rs `async fn` (tokio) | - | - | - | 18.9k (25.2k) |
+| `100 x addAsync(1, 2)` - tasks in flight together, per task | - | 765.1k (991.8k) | 829.0k (1.1M) | 583.4k (895.6k) |
+| `100 x addAsyncFn(1, 2)` - the same as a napi-rs `async fn`, per task | - | - | - | 165.1k (181.6k) |
+| `8 x fibAsync(25)` - CPU-bound tasks on the pool, per task | - | 9.3k (14.3k) | 9.6k (13.7k) | 9.4k (14.5k) |
+| `callFromThread(10000, cb)` - thread-safe function calls from a native thread, per call | - | 2.2M (2.6M) | 2.7M (3.1M) | 1.6M (2.3M) |
+| `for await (range(1000))` - async iterator, each step off the JS thread, per item | 15.2M (16.1M) | 93.5k (194.9k) | - | 18.0k (26.4k) |
+| `for await (new RangeGen(1000))` - the same through an async generator class (napi-zig only), per item | - | 57.2k (78.3k) | - | - |
+| **Streams** | | | | |
+| `await writer.write(n) x 1000` - napi.Sink, each write on the pool (JS: a WritableStream), per chunk | 4.8M (5.2M) | 188.8k (243.0k) | - | - |
+| `pipeThrough(doubler()) x 1000` - transform napi.Duplex, each step on the pool (JS: a TransformStream), per chunk | 1.0M (1.2M) | 67.8k (86.5k) | - | - |
+| `pipeThrough(echo()) x 1000` - concurrent napi.Duplex, reads and writes on two pool threads (napi-zig only), per chunk | - | 115.1k (145.0k) | - | - |
 | **Iterators** | | | | |
-| `for (countTo(1000))` - sync iterator (napi.Iterator; JS: function*), per item | 309.2M (329.7M) | 3.8M (4.0M) | - | - |
-| `for (new CountGen(1000))` - the same through a sync generator class (napi-zig only), per item | - | 3.5M (4.1M) | - | - |
+| `for (countTo(1000))` - sync iterator (napi.Iterator; JS: function*), per item | 281.7M (321.7M) | 3.4M (4.0M) | - | - |
+| `for (new CountGen(1000))` - the same through a sync generator class (napi-zig only), per item | - | 3.3M (3.7M) | - | - |
 
-Run-to-run noise: a run's median is typically 2% away from the merged one (the median over cells of the median deviation; 5% at the 90th percentile).
+Run-to-run noise: a run's median is typically 4% away from the merged one (the median over cells of the median deviation; 9% at the 90th percentile).
 <!-- /results:bun -->
-
-The two `for await` rows were re-measured for 1.18 under Bun 1.4.4, as
-for Node.js above (1.17: napi-zig 28.2k and 28.1k, napi-rs 33.9k).
 
 ## The workloads
 
@@ -167,6 +172,7 @@ allow it:
 | `addAsync`, `fibAsync` | `napi.Async(T)` | `AsyncTask<T: Task>` | Both run on the libuv pool through `napi_create_async_work`; C does the same by hand. `addAsyncFn` is the napi-rs `async fn` (tokio runtime, result posted back through a thread-safe function). |
 | `callFromThread` | `napi.ThreadsafeFunction(fn (u32) void)`, `callBlocking`, thread from `napi.spawnDetached` | `ThreadsafeFunction<u32, (), u32, Status, false>`, `call(.., Blocking)`, `std::thread::spawn` | One new thread per operation, which calls back 10000 times; unbounded queue on all three sides. |
 | `countTo`, `CountGen`, `RangeGen` (1.16) | `napi.Iterator(Count)`; generator classes (`napi_iterator = .sync` / `.async`) whose `next` hook steps the same state as `countTo` / `range` | - | napi-zig only (plain JS: a `function*` for `countTo`): what a generator class costs over the iterator types. |
+| `tally`, `doubler`, `echo` (streams, 1.19) | `napi.Sink(Tally)`: `write` adds a number; `napi.Duplex(Doubler)` (transform): `write` keeps a number, `next` returns it doubled; `napi.Duplex(Echo)` (concurrent): a queue of 16 numbers under a mutex, `write` and `next` block while it is full or empty | - | napi-zig only; plain JS: a `WritableStream` whose `write` adds, a `TransformStream` that doubles. The write loop awaits each `writer.write(n)`; the duplexes get 0 ... 999 from a pull-based `ReadableStream` through `pipeThrough` and are read with `for await`. Every step runs on the pool. |
 | `range` (async iterator) | `napi.AsyncIterator(Range)`: `next` runs on the libuv pool | `#[napi(async_iterator)]` + `AsyncGenerator`: `next` runs on the JS thread and returns a future that tokio completes | Not quite the same: napi-rs computes the item on the JS thread and only settles it through tokio, napi-zig runs the step itself on a pool thread. Both resolve one promise per item from another thread. No C version. |
 
 ## Reading them
@@ -186,12 +192,12 @@ noise line under each table). Under Node.js:
   napi-zig does (it rejects `1.5` and out-of-range values where
   `napi_get_value_int32` silently truncates). Relative to napi-zig and C,
   napi-rs 3 is slower per call than napi-rs 2.16 was in the previous
-  version of this table (about napi-zig's speed then, 0.7x now). We did
+  version of this table (about napi-zig's speed then, 0.65x now). We did
   not profile why; one difference is that napi-rs 3 by default calls
   Node-API through function pointers it resolves at load time (its
   `dyn-symbols` feature).
 - **Methods: napi-rs 3 checks the type tag on every call.** `counter.inc()`
-  is 3.6x faster in napi-zig. napi-rs 3 calls
+  is 4x faster in napi-zig. napi-rs 3 calls
   `napi_check_object_type_tag` on `this` before every method (a private
   property lookup in V8); napi-zig relies on the V8 signature check that
   `napi_define_class` installs under Node.js and checks the tag only on
@@ -200,24 +206,24 @@ noise line under each table). Under Node.js:
 - **Small buffers: napi-rs's `Buffer` takes a reference.** napi-rs's
   `Buffer` parameter creates (and later deletes) a strong reference so the
   value may outlive the call; napi-zig's `napi.Buffer` is a borrowed slice.
-  That is the 2.7x on `sumBuffer(64 B)`. (napi-rs's `&[u8]` / `BufferSlice`
+  That is the 2.9x on `sumBuffer(64 B)`. (napi-rs's `&[u8]` / `BufferSlice`
   would avoid it; the benchmark keeps the idiomatic type.)
 - **Large buffers: write hot loops with `@Vector`.** Zig 0.17.1 does not
   auto-vectorize the obvious scalar loop (`sumBufferScalar`, 6.8x slower),
   while clang does. `sumBuffer` is the same loop written with `@Vector`
-  (ten lines, see `zig/lib.zig`): 1.8x faster than the auto-vectorized C.
+  (ten lines, see `zig/lib.zig`): 1.7x faster than the auto-vectorized C.
   napi-rs's iterator fold over `Buffer` is not vectorized as well as the C
   loop. `upperAscii` uses `@Vector` for the same reason. `sumFloat64`,
   an ordered floating-point sum that no compiler may vectorize, is a tie:
   the loop is bound by the latency of the additions, and every side (JS
   included) lands within a few percent of the others; their per-run
-  medians move together as this VM's clock varies (from about 170k to
-  190k in these runs, 185k to 240k in earlier ones).
+  medians move together as this VM's clock varies (from about 160k to
+  180k in these runs, 185k to 240k in earlier ones).
 - **Strings.** Short strings are faster than the C baseline: they are read
   with one Node-API call into a stack buffer, the per-call allocator serves
   them from the native stack instead of `malloc`, and ASCII results are
   created as Latin-1. Large strings in (`utf8Length`) are a tie with C and
-  napi-rs. Large strings out (`upperAscii`) are 1.75x faster than C, which
+  napi-rs. Large strings out (`upperAscii`) are 1.65x faster than C, which
   passes UTF-8 to V8's decoder: napi-zig (like napi-rs 3) transcodes text
   that is mostly non-ASCII to UTF-16 or Latin-1 itself, which V8 only has
   to copy. See *Fixes* below for what this was before.
@@ -226,8 +232,10 @@ noise line under each table). Under Node.js:
   (mostly the stack buffer, then retained heap blocks), napi-rs allocates a
   `String` per field and a `Vec` per array. Building them (`makeOrders`)
   is 1.1x faster: the cost is the same Node-API calls on both sides.
-- **Class churn.** `new Particle` is about 1.35x faster than napi-rs, and
-  about 1.6x slower than C, which only wraps. Both napi-zig and napi-rs keep
+- **Class churn.** `new Particle` is about 1.15x faster than napi-rs (1.35x
+  in the previous tables; this row is among the noisiest, a collection
+  falling in a batch or not), and about 2x slower than C, which only
+  wraps. Both napi-zig and napi-rs keep
   a weak reference and a map entry per instance (so that a native pointer
   returned to JS - `return self` - maps back to its object) and a type
   tag. Measured by removing them: the reference and the map are about 40%
@@ -236,21 +244,24 @@ noise line under each table). Under Node.js:
   needs it could skip it, which napi-zig does not offer today.
 - **Async tasks are a tie** between napi-zig, C and napi-rs's `AsyncTask`:
   all of them are `napi_create_async_work` on the libuv pool, and a round
-  trip (~30 us) is dominated by waking a pool thread and the JS thread. The
-  napi-rs `async fn` (tokio) is slower one at a time but 1.8x faster with
-  100 tasks in flight under Node.js (2.1x), where each completed async
+  trip (~30 us on this VM before, ~55 us in these runs) is dominated by
+  waking a pool thread and the JS thread. The napi-rs `async fn` (tokio)
+  is a tie one at a time (slower in the previous tables) and 1.55x faster
+  with 100 tasks in flight under Node.js, where each completed async
   work item pays for its own callback scope and microtask checkpoint
-  (under Bun the libuv-pool versions are 6-7x faster than tokio there).
+  (under Bun the libuv-pool versions are 4.5x faster than tokio there).
   CPU-bound tasks
   (`fibAsync`) are a tie: the pool has 4 threads on every side.
 - **Thread-safe functions.** 1.3x the calls per second of napi-rs, and
   within 10-15% of C: small plain arguments now travel in the call's
   data pointer (see *Fixes*), as the C version does; napi-rs boxes each
   value. This row swings most from run to run (a native thread and the JS
-  thread hand off 10000 calls; the runs' medians ranged from 1.5M to 2.4M
+  thread hand off 10000 calls; the runs' medians ranged from 1.6M to 2.4M
   for napi-zig under Node.js), but the three sides move together.
-- **Async iterators** (1.18): napi-zig about 9x napi-rs under Node.js
-  and 2x under Bun. Until 1.17 both were at ~30k items/s (napi-zig about
+- **Async iterators** (1.18): napi-zig about 12x napi-rs under Node.js
+  and 5x under Bun (9x and 2x in the 1.18 tables, napi-rs and 1.18 under
+  Bun 1.4.4; napi-rs pays two thread wake-ups per item, which got slower
+  on this VM, see above). Until 1.17 both were at ~30k items/s (napi-zig about
   15% ahead under Node.js, napi-rs about 20% ahead under Bun), the rate of
   one round trip through a thread pool at a time: `strace` counted about
   3 futex calls, 2 `epoll_pwait`, an eventfd write and read per item - a
@@ -276,6 +287,28 @@ noise line under each table). Under Node.js:
   left that loop 7.8k calls/s (1.17: 10.6k, while the iterators ran 4x
   faster), and 8 or 16 iterators left it as much as 1.17 did. Batches of
   items per step remain cheaper for tiny items.
+- **Streams** (1.19, napi-zig only). A `napi.Sink` or `napi.Duplex` runs
+  each step - a write, a read, a close - on the pool, and until 1.18 each
+  was a round trip there like an async iterator's step before 1.18: the
+  write loop moved ~17k chunks/s, a transform through `pipeThrough` ~7k
+  (it takes up to three steps per chunk: the write, the read that
+  produces the output, the read that finds nothing more) and the
+  concurrent `echo` ~16k. 1.19 runs the streams' steps through the same
+  `step.Lane` as async iterators (ARCHITECTURE.md item 35), one lane for a
+  sink or transform and one per side for a concurrent duplex. Alternating
+  the 1.18 and 1.19 builds in one process (21 rounds of 100 ms each,
+  medians, nothing else running): write loop 17.6k -> 185.1k, `doubler`
+  7.1k -> 65.6k, `echo` 15.8k -> 74.7k under Node.js; 17.5k -> 163.6k,
+  6.2k -> 68.3k, 20.2k -> 97.1k under Bun 1.4.4; 16.6k -> 149.6k, 5.8k
+  -> 59.9k, 18.7k -> 97.4k under Bun 1.4.5, with CPU time per chunk down
+  3-5x (the threads no longer sleep and wake per step). The plain-JS
+  streams are still several times faster: their steps never leave the
+  JS thread. An `fs.stat` loop next to the streams is not starved, but
+  gets fewer turns of the event loop, which the streams now keep busy:
+  next to one write loop 5.8k calls/s (1.18: 15.7k, while the sink ran
+  8x faster), next to four 2.0k (7.1k); next to a transform 21.7k
+  (14.7k), next to four 4.2k (7.1k). For comparison, a plain-JS
+  `WritableStream` write loop leaves it none.
 - **Generator classes** (napi-zig only). A sync generator class
   (`for (new CountGen(1000))`) and `napi.Iterator` (`countTo`) are a tie,
   about 4M items/s under Node.js 22. Until 1.17 `napi.Iterator` was about
@@ -285,8 +318,11 @@ noise line under each table). Under Node.js:
   it, as for `counter.inc()`. Each iterator's `next` now knows its own
   object and checks the tag only for any other receiver (+20% under
   Node.js, +5% under Bun, where a class checks the tag as well). An async
-  generator class and `napi.AsyncIterator` are a tie too (the same engine
-  and the same steps; see *Async iterators* above for 1.18). 1.16 made a sync
+  generator class and `napi.AsyncIterator` are a tie under Node.js too
+  (the same engine and the same steps; see *Async iterators* above for
+  1.18); under Bun 1.4.5 the class was about 40% behind in these runs
+  (57k against 94k; a tie at 64k in the 1.18 tables under Bun 1.4.4),
+  which we have not looked into. 1.16 made a sync
   generator's `next`, `return` and `throw` call `napi_get_cb_info` once
   instead of twice (+4%, median of 40 paired rounds).
 
@@ -295,7 +331,7 @@ differences between bindings shrink: napi-zig stays ahead of napi-rs on
 methods, small buffers, nested objects, async tasks in flight and
 thread-safe functions, and most other rows are close. One row where
 napi-zig is behind napi-rs under Bun only (the async iterator was another
-until 1.18, above): `utf8Length(64 KiB)`, about 15% slower than C and
+until 1.18, above): `utf8Length(64 KiB)`, about 15-20% slower than C and
 napi-rs. For it, napi-zig makes one more call per string than they do (the
 256-byte stack-buffer attempt
 before asking for the length); it costs nothing measurable under Node.js,

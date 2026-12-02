@@ -196,6 +196,25 @@ describe('deinit runs once the iteration is over (1.15)', () => {
     assert.deepEqual(await it.next(), { value: undefined, done: true })
   })
 
+  test('return() racing with a step handed to a waiting pool thread (1.18)', async () => {
+    // Right after a result, the pool thread that produced it waits for the
+    // next step, so a next() just before return() is handed straight to
+    // it. That step runs to the end or not at all, deinit runs once and
+    // after it, and no step runs after deinit (Probe panics on either).
+    const base = addon.probeDeinits()
+    for (let k = 1; k <= 40; k++) {
+      const it = addon.probe(1_000_000, null, null, k % 4 === 0 ? 2 : 0)
+      for (let i = 0; i < k; i++) assert.deepEqual(await it.next(), { value: i, done: false })
+      const pending = it.next()
+      const ended = it.return()
+      const last = await pending
+      assert.ok(last.done ? last.value === undefined : last.value === k, `${k}: ${JSON.stringify(last)}`)
+      assert.deepEqual(await ended, { value: undefined, done: true })
+      assert.deepEqual(await it.next(), { value: undefined, done: true })
+      await eventually(() => addon.probeDeinits() === base + k, `the deinit of iterator ${k}`)
+    }
+  })
+
   test('a ReadableStream: once closed, errored or cancelled', async () => {
     const base = addon.probeDeinits()
     const reader = addon.probeStream(3, 0).getReader()

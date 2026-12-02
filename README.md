@@ -106,7 +106,7 @@ xem [docs/API.md](docs/API.md#supported-versions)).
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon
 cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.18.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.19.0
 npm install
 npm run build        # -> my-addon.<platform>.node + index.d.ts
 npm test
@@ -114,11 +114,15 @@ npm test
 
 Project sinh ra có sẵn `src/lib.zig`, `build.zig`, loader `index.js`, test và
 workflow GitHub Actions (build mọi nền tảng, test, publish).
+`new --wasm [--threads]` thêm bản WebAssembly kèm trang demo trên trình
+duyệt, `--targets <danh sách>` chọn target ban đầu, `--no-ci` bỏ workflow,
+`--package-manager pnpm|yarn|bun` đổi lệnh trong workflow (1.19, thử
+nghiệm; xem [cli/README.md](cli/README.md#starting-points)).
 
 ### Tự cấu hình
 
 ```sh
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.18.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.19.0
 ```
 
 `build.zig`:
@@ -1033,19 +1037,25 @@ thao tác mỗi giây (trung vị):
 
 | | napi-zig | C (Node-API) | napi-rs 3 |
 | --- | ---: | ---: | ---: |
-| `add(1, 2)` | 20.9M | 29.7M | 14.5M |
-| `greet('napi-zig')` | 11.1M | 7.0M | 5.5M |
-| `counter.inc()` (method) | 16.0M | 20.2M | 4.4M |
-| `sumBuffer(64 KiB)` (`@Vector`) | 593.5k | 334.5k | 155.7k |
-| `upperAscii` (chuỗi UTF-8 64 KiB vào và ra) | 9.1k | 5.2k | 7.3k |
-| `new Particle(x, y, z)` (tạo + GC) | 816.4k | 1.3M | 606.5k |
-| `summarizeOrders` (100 object lồng nhau) | 8.8k | - | 5.8k |
-| `await addAsync(1, 2)` | 36.8k | 37.2k | 36.4k |
-| thread-safe function, mỗi lần gọi | 1.7M | 1.8M | 1.3M |
+| `add(1, 2)` | 21.2M | 28.4M | 13.7M |
+| `greet('napi-zig')` | 9.6M | 6.5M | 5.6M |
+| `counter.inc()` (method) | 16.8M | 19.5M | 4.1M |
+| `sumBuffer(64 KiB)` (`@Vector`) | 568.6k | 336.0k | 153.3k |
+| `upperAscii` (chuỗi UTF-8 64 KiB vào và ra) | 8.6k | 5.2k | 7.1k |
+| `new Particle(x, y, z)` (tạo + GC) | 702.6k | 1.5M | 605.6k |
+| `summarizeOrders` (100 object lồng nhau) | 8.1k | - | 5.5k |
+| `await addAsync(1, 2)` | 18.3k | 18.1k | 18.9k |
+| thread-safe function, mỗi lần gọi | 1.9M | 2.2M | 1.4M |
+| `for await` trên async iterator, mỗi item | 223.9k | - | 18.5k |
 
 `for await` trên một async iterator (1000 item, mỗi bước chạy trên thread
-pool) từ 1.18 đạt khoảng 260k item mỗi giây dưới Node.js (1.17: khoảng 33k;
-napi-rs 3: khoảng 28k) - xem bench/README.md.
+pool) từ 1.18 nhanh hơn khoảng 8 lần so với 1.17 dưới Node.js. Từ 1.19
+`napi.Sink` và `napi.Duplex` chạy các bước theo cùng cách: vòng lặp
+`await writer.write()` từ khoảng 18k lên 185k chunk mỗi giây, một transform
+qua `pipeThrough` từ khoảng 7k lên 66k (Node.js, chạy xen kẽ bản 1.18 và
+1.19 trong một process) - xem bench/README.md. Các số trong bảng đo trên
+một VM mà lúc đo việc đánh thức thread chậm hơn các lần trước (mọi bên như
+nhau), nên hãy so sánh trong cùng một hàng.
 
 Chi phí gọi hàm cách C viết tay khoảng 30% (napi-zig kiểm tra kiểu/khoảng
 giá trị của mọi đối số) và nhanh hơn hoặc ngang napi-rs 3 ở hầu hết các
@@ -1194,6 +1204,16 @@ và bản trình duyệt của gói wasm. Lịch sử thay đổi:
   lớn nên viết bằng `@Vector` (xem `examples/buffer`, nhanh hơn ~6 lần).
 
 ## Lộ trình
+
+1.19: `napi.Sink` / `napi.Duplex` (và transform qua `pipeThrough`) dùng
+cùng cơ chế với 1.18: ghi vào sink nhanh khoảng 10 lần, transform khoảng 9
+lần, duplex đồng thời khoảng 5 lần (Node.js); bảng benchmark chạy lại toàn bộ,
+có thêm nhóm Streams; sửa worker đọc trước từ async iterator không thoát được
+khi terminate/`process.exit()`, và `deinit` bị bỏ qua khi Bun tắt worker;
+test `ReadableStream` chập chờn trên Bun được tìm ra nguyên nhân (GC quét stack
+bảo thủ) và làm cho tất định; `napi-zig version` / `napi-zig doctor` lên mức ổn
+định; `napi-zig new` có `--wasm [--threads]`, `--targets`, `--no-ci`,
+`--package-manager` (thử nghiệm).
 
 1.18: `for await` trên `napi.AsyncIterator` (và generator class `.async`,
 `napi.ReadableStream`) nhanh hơn nhiều lần khi bên dùng lấy item ngay: thread
@@ -1441,9 +1461,13 @@ Quick start:
 
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon && cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.18.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.19.0
 npm install && npm run build && npm test
 ```
+
+(`new --wasm` adds the WebAssembly build and a browser demo; `--targets`,
+`--no-ci` and `--package-manager pnpm|yarn|bun` pick other starting points:
+see [cli/README.md](cli/README.md#starting-points), 1.19, experimental.)
 
 The root file registers its exports with `comptime { napi.module(@This()); }`;
 without it the build stops with that fix (an addon that would only load as
@@ -1541,7 +1565,17 @@ are copies (written back when the call returns), Node-API errors name only
 the status, and each load is a separate instance (see
 [docs/API.md](docs/API.md#webassembly)).
 
-**Roadmap.** Done in 1.18: `for await` over a `napi.AsyncIterator` (and
+**Roadmap.** Done in 1.19: `napi.Sink` / `napi.Duplex` steps (and
+transforms through `pipeThrough`) use the 1.18 lane: a sink write loop is
+about 10x faster, a transform about 9x, a concurrent duplex about 5x
+(Node.js); the benchmark tables are regenerated in full, with a Streams
+group; fixed a worker reading ahead from an async iterator never finishing
+`terminate()` / `process.exit()`, and Bun skipping `deinit` when it tears
+a worker down; the flaky `ReadableStream` test under Bun is traced to the
+conservative stack scan and made deterministic; `napi-zig version` and
+`napi-zig doctor` are stable; `napi-zig new` gains `--wasm [--threads]`,
+`--targets`, `--no-ci` and `--package-manager` (experimental).
+Done in 1.18: `for await` over a `napi.AsyncIterator` (and
 an `.async` generator class, a `napi.ReadableStream`) is several times
 faster when the consumer asks for items as they come: the pool thread
 that ran a step waits up to 50 us (spinning, bounded) for the next one

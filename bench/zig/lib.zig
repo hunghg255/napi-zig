@@ -223,6 +223,101 @@ pub fn range(limit: u32) napi.AsyncIterator(Range) {
     return .{ .state = .{ .limit = limit } };
 }
 
+// --- streams ---------------------------------------------------------------------
+
+/// Adds up the numbers written to it.
+const Tally = struct {
+    total: u64 = 0,
+
+    pub fn write(self: *Tally, n: u32) void {
+        self.total += n;
+    }
+};
+
+/// A `WritableStream<number>`: each `write` runs on the pool.
+pub fn tally() napi.Sink(Tally) {
+    return .{ .state = .{} };
+}
+
+/// A transform: each number written comes out doubled.
+const Doubler = struct {
+    held: ?u32 = null,
+
+    pub fn write(self: *Doubler, n: u32) void {
+        self.held = n;
+    }
+
+    pub fn next(self: *Doubler) ?u32 {
+        const n = self.held orelse return null;
+        self.held = null;
+        return n *% 2;
+    }
+};
+
+/// `{ readable, writable }` doubling numbers: each step runs on the pool.
+pub fn doubler() napi.Duplex(Doubler) {
+    return .{ .state = .{} };
+}
+
+const io = std.Io.Threaded.global_single_threaded.io();
+
+/// A concurrent duplex: numbers written come out of the readable side, in
+/// order, through a queue of up to 16 (writes and reads run at the same
+/// time, on two pool threads).
+const Echo = struct {
+    pub const napi_duplex = .concurrent;
+
+    mutex: std.Io.Mutex = .init,
+    changed: std.Io.Condition = .init,
+    queue: [16]u32 = undefined,
+    head: u32 = 0,
+    len: u32 = 0,
+    closed: bool = false,
+    aborted: bool = false,
+
+    pub fn write(self: *Echo, n: u32) !void {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        while (self.len == self.queue.len and !self.aborted) self.changed.waitUncancelable(io, &self.mutex);
+        if (self.aborted) return error.Aborted;
+        self.queue[(self.head + self.len) % self.queue.len] = n;
+        self.len += 1;
+        self.changed.broadcast(io);
+    }
+
+    pub fn next(self: *Echo) !?u32 {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        while (self.len == 0 and !self.closed and !self.aborted) self.changed.waitUncancelable(io, &self.mutex);
+        if (self.aborted) return error.Aborted;
+        if (self.len == 0) return null;
+        const n = self.queue[self.head];
+        self.head = (self.head + 1) % @as(u32, self.queue.len);
+        self.len -= 1;
+        self.changed.broadcast(io);
+        return n;
+    }
+
+    pub fn close(self: *Echo) void {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        self.closed = true;
+        self.changed.broadcast(io);
+    }
+
+    pub fn abort(self: *Echo) void {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        self.aborted = true;
+        self.changed.broadcast(io);
+    }
+};
+
+/// `{ readable, writable }` over an `Echo` queue.
+pub fn echo() napi.Duplex(Echo) {
+    return .{ .state = .{} };
+}
+
 // --- iterators and generator classes --------------------------------------------
 
 const Count = struct {

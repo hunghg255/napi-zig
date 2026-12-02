@@ -141,10 +141,14 @@ describe('build --watch', { skip }, () => {
       await watch.waitFor(/build ok: .*wrote watch-demo\.[\w-]+\.node[\s\S]*SUM=3\b[\s\S]*exited with code 0/, 0)
       assert.match(watch.output, env.NAPI_ZIG_WATCH === 'node' ? /fs\.watch/ : /zig build --watch/)
 
+      // The rebuild's status may share a read with the first round's last
+      // line (zig can start a round of its own right after the first one,
+      // which then picks the edit up), so look from the end of that line.
+      const firstDone = watch.output.search(/exited with code 0/)
       let from = watch.mark()
       setSum('a + b + 100')
       await watch.waitFor(/SUM=103\b/, from)
-      assert.match(watch.output.slice(from), /building [\w-]+\n[\s\S]*build ok: /)
+      assert.match(watch.output.slice(firstDone), /exited with code 0[\s\S]*building [\w-]+\n[\s\S]*build ok: [\s\S]*SUM=103\b/)
 
       from = watch.mark()
       setSum('a + b +')
@@ -153,7 +157,16 @@ describe('build --watch', { skip }, () => {
       assert.equal(watch.child.exitCode, null)
 
       from = watch.mark()
+      // On macOS Zig's watcher can miss an edit that lands as a failed round
+      // ends (seen on CI: nothing in four minutes); a later save is seen, so
+      // save again until a round starts. The fs.watch fallback needs none.
       setSum('a + b + 1000')
+      if (env.NAPI_ZIG_WATCH !== 'node' && process.platform === 'darwin') {
+        for (let i = 0; i < 10 && !/building /.test(watch.output.slice(from)); i++) {
+          await new Promise((done) => setTimeout(done, 5_000))
+          if (!/building /.test(watch.output.slice(from))) setSum('a + b + 1000')
+        }
+      }
       await watch.waitFor(/SUM=1003\b[\s\S]*exited with code 0/, from)
       assert.doesNotMatch(watch.output.slice(from), /build failed/)
 
@@ -165,6 +178,11 @@ describe('build --watch', { skip }, () => {
       assert.deepEqual(readdirSync(project).filter((name) => name.startsWith('.zig-cache-napi-')), [])
     } finally {
       watch.child.kill('SIGKILL')
+      await watch.exited
+      // A failed run leaves its prefix; don't let it fail the next scenario.
+      for (const name of readdirSync(project)) {
+        if (name.startsWith('.zig-cache-napi-')) rmSync(join(project, name), { recursive: true, force: true })
+      }
     }
   }
 

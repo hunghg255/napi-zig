@@ -5,6 +5,115 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
+## [1.19.0]
+
+### Added
+
+- **`napi-zig new` starting points** (experimental): options for the
+  usual first edits, generated consistently with what `artifacts`,
+  `version` and `doctor` expect. Without them `new` writes exactly what
+  1.18 did.
+  - `--targets <list>`: the initial `napi.targets` (comma-separated or
+    repeated; unknown ids and repeats are refused before anything is
+    written). The workflow's test matrix now follows the targets: the
+    runners that can run them (Linux x64/arm64, macOS with darwin-x64
+    under Rosetta 2, Windows x64), every OS when a wasm target can stand
+    in, and no test job when none can (publish then follows the build).
+  - `--wasm` adds `wasm32-wasi`, `--threads` with it also
+    `wasm32-wasi-threads` (a wasm id in `--targets` counts as well). Such a
+    project gets `@emnapi/core`, `@emnapi/runtime` and
+    `@emnapi/wasi-threads` as devDependencies, `build:wasm` and `demo`
+    scripts, the main package's `<package>/<target>[/load|/wasm|/worker]`
+    exports (what `artifacts` would add), `browser.mjs` naming the
+    flavour it has, `test/wasm.test.mjs` (the Node.js loader, and the
+    single-threaded build through the browser loader given the `.wasm`'s
+    bytes; skipped until built) and `demo/`: a page that imports `load()`
+    from `<package>/wasm32-wasi/load` as an app would - in a module worker
+    when only the threaded build is there - served by `demo/serve.mjs`, a
+    server without dependencies that resolves package imports to the
+    local build and `node_modules` (as a bundler's dev server does) and
+    makes the page cross-origin isolated. Its workflow uploads the browser
+    loaders and installs emnapi in the test job, so the wasm tests run on
+    every OS.
+  - `--no-ci`: no `.github/workflows/ci.yml`.
+  - `--package-manager npm|pnpm|yarn|bun`: the next steps `new` prints and
+    the workflow's setup, install (not frozen, so that the first push works
+    without a lockfile), `napi-zig` and test commands; yarn projects get a
+    `.yarnrc.yml` with `nodeLinker: node-modules`. Publishing still runs
+    `npm publish`.
+  `cli/test/new.test.mjs` generates each variant, builds it with Zig (the
+  host, plus its wasm targets), runs its tests and `napi-zig doctor` (no
+  errors or warnings), checks that `artifacts` has nothing to add, and
+  opens the demo page in Chromium where Playwright has it. Also
+  `newProject({ targets, wasm, threads, ci, packageManager })`.
+
+### Changed
+
+- **`napi-zig version` and `napi-zig doctor` are stable** (experimental
+  since 1.17): 1.18 did not change them. For `doctor` the stable contract
+  is the exit code and the `--json` report's fields; which checks run and
+  their wording may still change in a minor release. See docs/API.md.
+
+- **`napi.Sink` and `napi.Duplex` move chunks several times faster.**
+  Each write, read or close step of a stream was a full round trip
+  through the thread pool, like an async iterator's step before 1.18:
+  about 30 us however little the step did, and a transform takes up to
+  three steps per chunk (the write, the read that produces the output,
+  the read that finds nothing more). The streams now run their steps the
+  way 1.18 runs an async iterator's (`step.Lane`, the same code): the pool
+  thread that ran a step posts its result and waits up to 50 us,
+  spinning, for the next, which the JS thread hands over without queueing
+  work. A sink or transform has one such lane, a concurrent duplex one
+  per side. So a loop of `await writer.write()`, `stream.pipeline` or
+  `pipeThrough` through a duplex and `for await` over its readable side
+  no longer wait for a thread to wake per chunk. New `bench` rows,
+  alternating the 1.18 and new builds in one process (medians of 21
+  rounds; bench/README.md): a loop of `await writer.write(n)` into a sink
+  17.6k -> 185.1k chunks/s, a transform through `pipeThrough` 7.1k ->
+  65.6k, a concurrent duplex 15.8k -> 74.7k under Node.js 22; 16.6k ->
+  149.6k, 5.8k -> 59.9k and 18.7k -> 97.4k under Bun 1.4.5 (similar under
+  1.4.4), with 3-5x less CPU time per chunk. The wait
+  is bounded as for iterators (never after an error, a `.pending` step,
+  the end of a concurrent duplex's readable side, a sink's close or an
+  abort; back-off after a wait in vain; at most two waiting pool threads
+  in the process). An `fs.stat` loop running next to the streams is not
+  starved but gets fewer event-loop turns, which the streams now keep
+  busy: 5.8k calls/s next to one write loop (1.18: 15.7k, while the sink
+  ran 8x faster), 2.0k next to four (7.1k); more than before next to a
+  transform (21.7k against 14.7k). Ordering, backpressure (`high_water_mark`), half-close,
+  abort/cancel and their reasons, `napi.Poll` / `napi.Waker` parked
+  steps, errors, which side a step in flight keeps reachable, and when
+  `deinit` runs are unchanged. Natively only: WebAssembly queues every
+  step, as before.
+
+### Fixed
+
+- **A worker reading ahead from an async iterator never finished
+  exiting.** When a worker's env was torn down (`process.exit()` in the
+  worker, or `worker.terminate()`) while a `napi.AsyncIterator` with
+  `read_ahead` was filling its buffer, the result of each step could no
+  longer be kept (the env runs no JS any more), was dropped, and the next
+  step was queued: Node.js and Bun wait in their teardown for work on the
+  thread pool to finish, so for a long or endless producer the worker's
+  thread spun there and never exited (Deno was not affected). Present
+  since read-ahead came in (1.3). A read-ahead result that cannot be kept
+  now ends the iteration; outside a teardown (out of memory), the `next()`
+  after the items kept before it rejects with the error rather than the
+  item being skipped silently. Tested in
+  `examples/async/test/env_lifetime.test.mjs`, which hangs before the fix.
+
+- **Under Bun, terminating a worker could skip an async iterator's
+  `deinit`** (1.18). A pool thread that serves an iterator's next step
+  (the 1.18 lane) posts each result through a thread-safe function; when
+  Bun tears a worker down it drops the calls still queued, and the step
+  whose result was dropped held the iterator for good: its `deinit` never
+  ran, and its memory stayed (about one iterator in four, for a worker
+  terminated while it read one as fast as it came). The work's
+  completion, which every host runs, now delivers a result still on its
+  way itself; the post's dispatch, if it ever comes, only frees the pool
+  job (a dispatch Bun drops leaves just that job's few bytes). Tested in `examples/async/test/env_lifetime.test.mjs` (fails every
+  time under Bun before the fix).
+
 ## [1.18.0]
 
 ### Added

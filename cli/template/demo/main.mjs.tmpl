@@ -1,0 +1,44 @@
+// The demo page's script. It imports the addon as an app would, by the
+// package's name - '{{PACKAGE_NAME}}/{{FLAVOUR}}/load', the subpath the
+// package exports once published - and demo/serve.mjs, standing in for a
+// bundler, resolves that to the local build.
+{{^THREADS_DEMO}}
+import { load } from '{{PACKAGE_NAME}}/{{FLAVOUR}}/load'
+
+async function run() {
+  // (`import addon from '{{PACKAGE_NAME}}'` gives an instance made on import;
+  // load() makes one, with options: see the declarations of load.)
+  const addon = await load()
+  return [
+    `sum(2, 3) = ${addon.sum(2, 3)}`,
+    `greet('browser') = ${JSON.stringify(addon.greet('browser'))}`,
+    `new Counter(41).inc() = ${new addon.Counter(41).inc()}`,
+  ]
+}
+{{/THREADS_DEMO}}
+{{#THREADS_DEMO}}
+// The threaded build runs in a worker (worker.mjs): its threads are Web
+// Workers sharing one memory, which needs a cross-origin isolated page,
+// and waiting for them would block the page.
+async function run() {
+  if (!crossOriginIsolated) throw new Error('the page is not cross-origin isolated (serve it with demo/serve.mjs)')
+  const worker = new Worker(new URL('./worker.mjs', import.meta.url), { type: 'module' })
+  try {
+    return await new Promise((resolve, reject) => {
+      worker.onmessage = (event) => (event.data.error ? reject(new Error(event.data.error)) : resolve(event.data.lines))
+      worker.onerror = (event) => reject(new Error(event.message || 'the worker failed to start'))
+    })
+  } finally {
+    worker.terminate()
+  }
+}
+{{/THREADS_DEMO}}
+
+const output = document.getElementById('output')
+try {
+  output.textContent = (await run()).join('\n')
+  document.body.dataset.status = 'ok'
+} catch (err) {
+  output.textContent = `failed: ${err?.stack ?? err}`
+  document.body.dataset.status = 'failed'
+}

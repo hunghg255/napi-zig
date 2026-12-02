@@ -30,7 +30,7 @@ every target.
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon
 cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.18.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.19.0
 npm install
 ```
 
@@ -52,6 +52,24 @@ my-addon/
 ├── package.json           "napi": { "name", "targets" }, scripts
 └── .github/workflows/ci.yml   build every target, test on each OS, publish on a tag
 ```
+
+`new` takes a few options (1.19, experimental) for other starting points:
+
+```sh
+npx @hunghg255/napi-zig-cli new my-addon --wasm             # also WebAssembly, with a browser demo
+npx @hunghg255/napi-zig-cli new my-addon --wasm --threads   # both wasm flavours
+npx @hunghg255/napi-zig-cli new my-addon --targets linux-x64-gnu,darwin-arm64,win32-x64
+npx @hunghg255/napi-zig-cli new my-addon --package-manager pnpm   # or yarn, bun
+npx @hunghg255/napi-zig-cli new my-addon --no-ci            # no GitHub workflow
+```
+
+`--targets` sets `napi.targets` (step 5) and the systems the workflow
+tests on; `--package-manager` changes the commands the workflow and the
+next steps use. `--wasm` adds `wasm32-wasi` to the targets, emnapi to the
+devDependencies, `test/wasm.test.mjs`, and a `demo/` page:
+`npm run build:wasm` builds the WebAssembly module and `npm run demo`
+serves the page that loads it, at `http://localhost:5173/demo/`. See
+[Starting a project](/guide/cli#starting-a-project).
 
 `src/lib.zig` starts with a few examples:
 
@@ -220,7 +238,7 @@ The CLI only drives `zig build`. To add an addon to an existing Zig
 project, fetch the package and call `addAddon` from `build.zig`:
 
 ```sh
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.18.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.19.0
 ```
 
 ```zig

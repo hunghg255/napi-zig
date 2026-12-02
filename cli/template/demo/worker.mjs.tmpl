@@ -1,0 +1,18 @@
+// The threaded build, in the worker main.mjs starts: load() starts the
+// addon's threads as more workers, which share its memory.
+import { load } from '{{PACKAGE_NAME}}/wasm32-wasi-threads/load'
+
+try {
+  const addon = await load()
+  postMessage({
+    lines: [
+      `sum(2, 3) = ${addon.sum(2, 3)}`,
+      `greet('browser') = ${JSON.stringify(addon.greet('browser'))}`,
+      `new Counter(41).inc() = ${new addon.Counter(41).inc()}`,
+      // napi.Async: on one of the addon's threads.
+      `await fib(25) = ${await addon.fib(25)}`,
+    ],
+  })
+} catch (err) {
+  postMessage({ error: String(err?.stack ?? err) })
+}

@@ -12,6 +12,18 @@ functions named below - is internal.
 
 ## Stable
 
+1.19 promotes the CLI's `napi-zig version` and `napi-zig doctor` (both
+1.17) after a release cycle without changes: 1.18 did not touch
+`cli/lib/version.mjs`, `cli/lib/doctor.mjs`, their tests or their
+flags and help text (`git log v1.17.0..v1.18.0` lists no commit for
+them), and CI runs their tests (`cd cli && npm test`) on Linux, macOS
+and Windows with Node.js 22 and 24, and on Linux with 20.
+What is stable is listed under [CLI](#cli-hunghg255napi-zig-cli): for
+`doctor`, the `--json` report's fields and the exit code, not which
+checks run or their wording. What 1.19 adds to `napi-zig new` - `--wasm`,
+`--threads`, `--targets`, `--no-ci`, `--package-manager` and the files
+they generate - is [experimental](#experimental) for a release.
+
 1.18 promotes `napi.Latch(T)` / `napi.Channel(T)` and `napi_extends`
 with generator classes (both 1.15) after a release cycle without
 changes: 1.16 last changed them (`WouldDeadlock` for blocking waits on a
@@ -271,7 +283,19 @@ the failure path pays for it.
 ### CLI (`@hunghg255/napi-zig-cli`)
 
 Commands `new`, `build`, `artifacts`, `publish`, `targets` and their flags as
-printed by `napi-zig help`; the `napi` section of `package.json` (`name`,
+printed by `napi-zig help` (except those listed as
+[experimental](#experimental)); `version` (1.17, stable from 1.19): one
+version for the main and the `npm/<target>/` packages - without an
+argument it syncs them to `package.json` (npm's `version` script), with
+`<newversion>` or `major` ... `prerelease` (`--preid`) it bumps them all
+and `package-lock.json`'s own version, without committing or tagging,
+refusing out-of-sync packages or a dirty git working tree unless
+`--force`; `--dry-run` writes nothing; `doctor` (1.17, stable from 1.19):
+exit code 1 when a check fails with an error (warnings do not count), and
+`--json` printing `{ ok, errors, warnings, dir, checks: [{ section,
+status, message, hint? }] }` with `status` one of `ok`, `warning`,
+`error`, `info` - which checks run, their sections and wording may
+change in a minor release; the `napi` section of `package.json` (`name`,
 `targets`, `dts`); output naming `<name>.<target>.node`; the target ids
 listed by `napi-zig targets`, including `wasm32-wasi` and `wasm32-wasi-threads`
 (stable from 1.6); the `npm/<target>/` package layout - for a wasm target
@@ -492,8 +516,7 @@ const addon = await load({
 | `napi.convert` (`canConvert`, `problem`, `isSupported`, ...) | Introspection helpers used by the framework itself. |
 | `napiAbandon(self, env)` hook | Resource release for arguments of aborted calls and (1.13) for results of `napi.Async` tasks that a signal aborted before they were converted. |
 | Programmatic CLI API (`import { build } from '@hunghg255/napi-zig-cli'`) | Provided for build scripts; option names may be refined. |
-| `napi-zig doctor` (1.17) | New: a checklist of the toolchain and the project, exit code 1 on errors, `--json` (`{ ok, errors, warnings, dir, checks: [{ section, status, message, hint? }] }`). Which checks run and their wording will change; the JSON fields and exit code are what to rely on. |
-| `napi-zig version` (1.17) | New: one version for the main and the `npm/<target>/` packages; without an argument it syncs them to `package.json` (for npm's `version` script), with one it bumps them all. Flags and messages may be refined. |
+| `napi-zig new --wasm`, `--threads`, `--targets <list>`, `--no-ci`, `--package-manager <pm>` (1.19) | New: starting points for a project - the initial `napi.targets` (validated; the workflow's test matrix follows them), the WebAssembly targets with emnapi as development dependencies, `build:wasm` and `demo` scripts, `test/wasm.test.mjs` and a browser demo (`demo/`, served by `demo/serve.mjs`), no workflow, and the package manager the workflow and the printed steps use (`npm`, `pnpm`, `yarn`, `bun`). The default (no flag) generates what 1.18 did. The files generated and the flags' names may still change. Also `newProject({ targets, wasm, threads, ci, packageManager })` in the programmatic API. |
 | `napi-zig build --watch`, `--run <cmd>` (1.18) | New: rebuilds the host platform (or each `--target`) on changes through `zig build --watch`, writing the same files as `napi-zig build`, and reruns `--run` after each build that changed them; falls back to watching the project's own files with `fs.watch` where Zig's watcher cannot run (`NAPI_ZIG_WATCH=node` forces that). The status lines, the fallback and which options combine with `--watch` may change. Not tested on Windows. Also `watch(options)` in the programmatic API. |
 | `darwin-universal` target id | The file format is standard; the loader lookup order may change. |
 | Target ids `linux-arm-gnueabihf`, `linux-riscv64-gnu`, `win32-ia32`, `freebsd-x64`, `android-arm64` (1.14) | New. `android-arm64` needs the Android NDK (`ANDROID_NDK_HOME`). CI runs the example suites as `arm-linux-gnueabihf` (under QEMU) and `x86-windows-gnu` binaries; the riscv64, FreeBSD and Android builds are only cross-compiled, not run. |

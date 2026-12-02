@@ -30,7 +30,7 @@ target.
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon
 cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.18.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.19.0
 npm install
 ```
 
@@ -52,6 +52,24 @@ my-addon/
 ├── package.json           "napi": { "name", "targets" }, các script
 └── .github/workflows/ci.yml   build mọi target, test trên từng OS, publish khi có tag
 ```
+
+`new` có vài tùy chọn (1.19, thử nghiệm) để bắt đầu theo cách khác:
+
+```sh
+npx @hunghg255/napi-zig-cli new my-addon --wasm             # thêm WebAssembly, kèm trang demo trên trình duyệt
+npx @hunghg255/napi-zig-cli new my-addon --wasm --threads   # cả hai bản wasm
+npx @hunghg255/napi-zig-cli new my-addon --targets linux-x64-gnu,darwin-arm64,win32-x64
+npx @hunghg255/napi-zig-cli new my-addon --package-manager pnpm   # hoặc yarn, bun
+npx @hunghg255/napi-zig-cli new my-addon --no-ci            # không có workflow GitHub
+```
+
+`--targets` đặt `napi.targets` (bước 5) và các hệ điều hành mà workflow
+chạy test; `--package-manager` đổi các lệnh mà workflow và phần hướng dẫn
+"Next steps" dùng. `--wasm` thêm `wasm32-wasi` vào danh sách target, emnapi
+vào devDependencies, `test/wasm.test.mjs` và trang `demo/`:
+`npm run build:wasm` build module WebAssembly, `npm run demo` phục vụ trang
+tải nó tại `http://localhost:5173/demo/`. Xem
+[Starting a project](/guide/cli#starting-a-project).
 
 `src/lib.zig` có sẵn vài ví dụ:
 
@@ -225,7 +243,7 @@ CLI chỉ điều khiển `zig build`. Để thêm addon vào một project Zig 
 fetch package rồi gọi `addAddon` trong `build.zig`:
 
 ```sh
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.18.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.19.0
 ```
 
 ```zig
