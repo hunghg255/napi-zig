@@ -23,6 +23,18 @@ what the version number covers.
   item being skipped silently. Tested in
   `examples/async/test/env_lifetime.test.mjs`, which hangs before the fix.
 
+- **Under Bun, terminating a worker could skip an async iterator's
+  `deinit`** (1.18). A pool thread that serves an iterator's next step
+  (the 1.18 lane) posts each result through a thread-safe function; when
+  Bun tears a worker down it drops the calls still queued, and the step
+  whose result was dropped held the iterator for good: its `deinit` never
+  ran, and its memory stayed (about one iterator in four, for a worker
+  terminated while it read one as fast as it came). The work's
+  completion, which every host runs, now delivers a result still on its
+  way itself; the post's dispatch, if it ever comes, only frees the pool
+  job (a dispatch Bun drops leaves just that job's few bytes). Tested in `examples/async/test/env_lifetime.test.mjs` (fails every
+  time under Bun before the fix).
+
 ## [1.18.0]
 
 ### Added

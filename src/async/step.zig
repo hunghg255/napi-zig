@@ -200,11 +200,18 @@ pub const Lane = struct {
         lane.serial = data.serial;
     }
 
+    /// JS thread: a result a pool job posted. (A null env: the env is
+    /// going away and the result cannot be delivered here; the job's
+    /// `complete` delivers it.)
     fn dispatch(raw_env: c.napi_env, _: c.napi_value, _: ?*anyopaque, data: ?*anyopaque) callconv(.c) void {
-        // (A null env: it is going away; nothing is delivered any more.)
-        if (raw_env == null) return;
-        const lane: *Lane = @ptrCast(@alignCast(data.?));
-        lane.vtable.deliver(lane, .{ .raw = raw_env }, true);
+        const job: *Job = @ptrCast(@alignCast(data.?));
+        if (job.taken) return config.allocator.destroy(job);
+        if (raw_env == null) {
+            job.dropped = true;
+            return;
+        }
+        job.delivered += 1;
+        job.lane.vtable.deliver(job.lane, .{ .raw = raw_env }, true);
     }
 
     /// Pool thread: whether to wait for the next step after this one.
@@ -230,12 +237,13 @@ pub const Lane = struct {
         return true;
     }
 
-    /// Pool thread: posts the result of the step just run.
-    fn post(lane: *Lane) bool {
+    /// Pool thread: posts the result of the step just run (for `job`'s
+    /// dispatch, which may touch the job: this does not).
+    fn post(lane: *Lane, job: *Job) bool {
         // (The env may be tearing down right now, on its own thread.)
         if (!env_mod.live.enter(lane.serial)) return false;
         defer env_mod.live.leave(lane.serial);
-        return c.napi_call_threadsafe_function(lane.tsfn, lane, .nonblocking) == .ok;
+        return c.napi_call_threadsafe_function(lane.tsfn, job, .nonblocking) == .ok;
     }
 
     /// Pool thread, state `lingering`: waits for a step. False if none
@@ -262,11 +270,32 @@ pub const Lane = struct {
     }
 
     /// A pool job: runs steps until none comes in time.
+    ///
+    /// Its results posted through the thread-safe function carry the job
+    /// (not the lane): a host may never dispatch a post made as the env
+    /// goes away - Bun drops the calls still queued when it tears a worker
+    /// down - and then the step would hold the producer for good, its
+    /// `deinit` never run (1.19). So `complete`, which every host calls,
+    /// delivers a posted result that has not been delivered yet itself,
+    /// and the job stays until that post's dispatch, which only frees it.
+    /// (A dispatch dropped by the host leaves only the job's own memory.)
     const Job = struct {
         lane: *Lane,
         work: c.napi_async_work = null,
         /// The last step's result was not posted: `complete` delivers it.
         owes: bool = false,
+        /// Results posted - set once the job is done, so that the pool
+        /// thread does not write to the job while its dispatches read it
+        /// (writing it for each step costs Bun a quarter of its items per
+        /// second) - and delivered by their dispatch (JS thread). A step
+        /// is handed over only once the result before it was delivered,
+        /// so at most the last one is still on its way.
+        posted: u32 = 0,
+        delivered: u32 = 0,
+        /// `complete` delivered the last post: its dispatch frees the job.
+        taken: bool = false,
+        /// That post was dispatched without an env (not delivered).
+        dropped: bool = false,
 
         fn execute(_: c.napi_env, data: ?*anyopaque) callconv(.c) void {
             const job: *Job = @ptrCast(@alignCast(data.?));
@@ -276,6 +305,8 @@ pub const Lane = struct {
                 _ = lingering_jobs.fetchSub(1, .monotonic);
             };
             var steps: u32 = 0;
+            var posted: u32 = 0;
+            defer job.posted = posted;
             while (true) {
                 const more = lane.vtable.run(lane);
                 steps += 1;
@@ -283,7 +314,8 @@ pub const Lane = struct {
                 lane.state.store(lingering, .release);
                 // (Nobody can hand a step over before this one's result
                 // is in.)
-                if (!lane.post()) break; // (the env is going away)
+                if (!post(lane, job)) break; // (the env is going away)
+                posted += 1;
                 if (!lane.awaitStep()) return;
             }
             lane.state.store(idle, .release);
@@ -296,12 +328,19 @@ pub const Lane = struct {
             const lane = job.lane;
             _ = c.napi_delete_async_work(raw_env, job.work);
             const owes = job.owes;
-            config.allocator.destroy(job);
+            // The last result posted is still on its way (or will never
+            // come): deliver it now, and leave the job to its dispatch.
+            const posted_pending = job.posted != job.delivered;
+            if (!posted_pending or job.dropped) {
+                config.allocator.destroy(job);
+            } else {
+                job.taken = true;
+            }
             if (status != .ok) {
                 // Cancelled before it ran (the env is going away).
                 lane.state.store(idle, .monotonic);
                 lane.vtable.deliver(lane, env, false);
-            } else if (owes) {
+            } else if (owes or posted_pending) {
                 lane.vtable.deliver(lane, env, true);
             }
             lane.vtable.release(lane, env);
