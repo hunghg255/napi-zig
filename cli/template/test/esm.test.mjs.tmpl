@@ -1,0 +1,15 @@
+// The ES module entry (index.mjs, which "napi-zig build" writes): the
+// addon's exports by name, and as the default export.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import addon, { sum, greet, Counter } from '{{PACKAGE_NAME}}'
+
+test('named imports', () => {
+  assert.equal(sum(2, 3), 5)
+  assert.equal(greet('ESM'), 'Hello, ESM!')
+  assert.equal(new Counter(1).inc(), 2)
+})
+
+test('the default export is the addon', () => {
+  assert.equal(addon.sum, sum)
+})

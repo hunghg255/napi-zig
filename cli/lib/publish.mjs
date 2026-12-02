@@ -75,8 +75,13 @@ export function publishPlan(project) {
     dirs.push(dir)
   }
   if (!dirs.length) problems.push('npm/ contains no platform packages')
-  for (const file of [pkg.main, pkg.types].filter(Boolean)) {
-    if (!existsSync(join(project.dir, file))) problems.push(`${file} (referenced by package.json) does not exist`)
+  // (And the files of the "." export: index.mjs, 1.18, is written by "napi-zig build" and "artifacts".)
+  const leaves = (value) => (typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(leaves) : [])
+  const entryFiles = leaves(pkg.exports?.['.'] ?? (typeof pkg.exports === 'string' ? pkg.exports : null)).filter((file) => file.startsWith('./') && !file.includes('*'))
+  for (const file of new Set([pkg.main, pkg.types, ...entryFiles].filter(Boolean))) {
+    if (!existsSync(join(project.dir, file))) {
+      problems.push(`${file} (referenced by package.json) does not exist${file === './index.mjs' ? ' (run "napi-zig build" or "napi-zig artifacts")' : ''}`)
+    }
   }
   if (problems.length) throw new Error(`not ready to publish:\n  - ${problems.join('\n  - ')}`)
   return [...dirs, project.dir]

@@ -11,9 +11,11 @@ import {
   addonTypesName,
   mainWasmExports,
   mainWasmFiles,
+  mainWasmTypesVersions,
   wasmLoaderFiles,
   wasmPackageEntries,
 } from './wasm.mjs'
+import { MAIN_ESM, exportedNames, isGenerated, wantsMainEsm, writeMainEsm } from './esm.mjs'
 
 const templateDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'template')
 
@@ -112,10 +114,10 @@ export function artifacts(options) {
         copyFileSync(types, join(dir, addonTypesName(addonName, target)))
         copyFileSync(types, join(dir, addonCjsTypesName(addonName, target)))
       } else missing.push(`${project.dts} (or ${addonTypesName(addonName, target)})`)
-    }
-    // (Generated afresh: they only depend on the project.)
-    if (target.wasm) {
-      for (const [name, text] of Object.entries(wasmLoaderFiles(project, target))) writeFileSync(join(dir, name), text)
+      // (Generated afresh: they only depend on the project, and the names
+      // of the addon's exports in its declarations.)
+      const names = types ? exportedNames(readFileSync(types, 'utf8')) : []
+      for (const [name, text] of Object.entries(wasmLoaderFiles(project, target, names))) writeFileSync(join(dir, name), text)
       // And the main package's re-exports of them (1.16).
       const reexports = join(project.dir, MAIN_WASM_DIR, id)
       mkdirSync(reexports, { recursive: true })
@@ -138,9 +140,15 @@ export function artifacts(options) {
   const exportsAdded = addMainWasmExports(pkg, targets.map(findTarget).filter((target) => target.wasm))
   if (options.clean) removeMainWasmExports(project, stale)
   const typed = addBrowserTypes(project)
+  const esmAdded = addEsmEntry(project)
   writeFileSync(project.packagePath, JSON.stringify(pkg, null, 2) + '\n')
   if (exportsAdded.length) console.log(`napi-zig: package.json now exports ${exportsAdded.join(', ')}`)
   if (typed) console.log('napi-zig: package.json now gives each condition of "." its declarations (browser.d.mts for the browser entry)')
+  if (esmAdded) console.log(`napi-zig: package.json now gives an import in Node.js ${MAIN_ESM}, which exports the addon's exports by name`)
+  // index.mjs, from the declarations of the build (1.18).
+  const mainTypes = [join(outDir, project.dts), join(project.dir, project.dts)].find((file) => existsSync(file))
+  if (mainTypes) writeMainEsm(project, mainTypes)
+  else if (wantsMainEsm(project)) missing.push(`${project.dts} (the names ${MAIN_ESM} exports)`)
   const browser = updateBrowserEntry(project)
   if (browser) console.log(`napi-zig: browser.mjs now loads ${browser}`)
 
@@ -171,10 +179,30 @@ export function addMainWasmExports(pkg, wasmTargets) {
         map[key] = value
         added.push(key)
       }
+      addMainWasmTypesVersions(pkg, target)
     }
   }
   if (Array.isArray(pkg.files) && !pkg.files.some((entry) => entry.replace(/^\.?\/|\/$/g, '') === MAIN_WASM_DIR)) pkg.files.push(MAIN_WASM_DIR)
   return added
+}
+
+/**
+ * The subpaths of the re-exports of a wasm target that "exports" maps as
+ * `mainWasmExports` does, in `typesVersions["*"]` (TypeScript's
+ * "moduleResolution": "node10", which reads no "exports"), where missing.
+ * A `typesVersions` without a "*" map of its own, or with other version
+ * ranges (whose order would decide), is left alone. (1.18)
+ */
+function addMainWasmTypesVersions(pkg, target) {
+  const versions = pkg.typesVersions ?? { '*': {} }
+  const map = versions['*']
+  if (Object.keys(versions).length !== 1 || !map || typeof map !== 'object' || Array.isArray(map)) return
+  const generated = mainWasmExports(target)
+  for (const [key, paths] of Object.entries(mainWasmTypesVersions(target))) {
+    if (key in map || JSON.stringify(pkg.exports[`./${key}`]) !== JSON.stringify(generated[`./${key}`])) continue
+    map[key] = paths
+  }
+  if (Object.keys(map).length) pkg.typesVersions = versions
 }
 
 /** `--clean`: drops the re-exports of stale wasm targets. */
@@ -188,7 +216,15 @@ function removeMainWasmExports(project, stale) {
     }
     if (!target.wasm) continue
     rmSync(join(project.dir, MAIN_WASM_DIR, id), { recursive: true, force: true })
-    const map = project.pkg.exports
+    const { pkg } = project
+    const versions = pkg.typesVersions?.['*']
+    if (versions && typeof versions === 'object') {
+      for (const [key, paths] of Object.entries(mainWasmTypesVersions(target))) {
+        if (JSON.stringify(versions[key]) === JSON.stringify(paths)) delete versions[key]
+      }
+      if (!Object.keys(versions).length && Object.keys(pkg.typesVersions).length === 1) delete pkg.typesVersions
+    }
+    const map = pkg.exports
     if (!map || typeof map !== 'object') continue
     for (const key of Object.keys(mainWasmExports(target))) delete map[key]
   }
@@ -260,12 +296,25 @@ export function updateBrowserEntry(project) {
 /** The "." export of package.json as `napi-zig new` wrote it before 1.17. */
 const UNTYPED_MAIN_ENTRY = { types: './index.d.ts', node: './index.js', browser: './browser.mjs', default: './index.js' }
 
+/** The "." export of package.json as `napi-zig new` wrote it in 1.17: each condition with its declarations. */
+const TYPED_MAIN_ENTRY = {
+  node: { types: './index.d.ts', default: './index.js' },
+  browser: { types: './browser.d.mts', default: './browser.mjs' },
+  types: { import: './browser.d.mts', default: './index.d.ts' },
+  default: './index.js',
+}
+
 /**
- * The "." export of package.json as `napi-zig new` writes it (1.17): each
- * condition with its declarations.
+ * The "." export of package.json as `napi-zig new` writes it (1.18): each
+ * condition with its declarations (1.17), and for an import in Node.js,
+ * Bun and Deno the ES module entry, index.mjs, which exports index.js's
+ * exports by name.
  */
 export const MAIN_ENTRY = {
-  node: { types: './index.d.ts', default: './index.js' },
+  node: {
+    import: { types: './index.d.mts', default: './index.mjs' },
+    default: { types: './index.d.ts', default: './index.js' },
+  },
   browser: { types: './browser.d.mts', default: './browser.mjs' },
   // Read by TypeScript alone: with a bundler's resolution (no "node"
   // condition), what a bundler for the web loads - the browser entry, whose
@@ -287,8 +336,9 @@ export function browserTypes(pkg, wasmPackage) {
  * new` wrote (one `types` for every condition - index.d.ts, which lacks the
  * browser entry's default export and load()) and its browser.mjs still the
  * generated one, writes browser.d.mts and gives each condition its
- * declarations (MAIN_ENTRY), listing browser.d.mts in "files". Changes
- * `project.pkg`; returns whether it did.
+ * declarations (as 1.17 wrote them; `addEsmEntry` takes it from there),
+ * listing browser.d.mts in "files". Changes `project.pkg`; returns whether
+ * it did.
  */
 export function addBrowserTypes(project) {
   const { pkg } = project
@@ -299,7 +349,41 @@ export function addBrowserTypes(project) {
   if (!match) return false
   const typesPath = join(project.dir, 'browser.d.mts')
   if (!existsSync(typesPath)) writeFileSync(typesPath, browserTypes(pkg, platformPackageName(pkg, match[1])))
-  pkg.exports['.'] = structuredClone(MAIN_ENTRY)
+  pkg.exports['.'] = structuredClone(TYPED_MAIN_ENTRY)
   if (Array.isArray(pkg.files) && !pkg.files.includes('browser.d.mts')) pkg.files.push('browser.d.mts')
+  return true
+}
+
+/** index.d.mts as `napi-zig new` writes it for `pkg`. (1.18) */
+export function mainEsmTypes(pkg) {
+  return readFileSync(join(templateDir, 'index.d.mts.tmpl'), 'utf8').replaceAll('{{PACKAGE_NAME}}', pkg.name)
+}
+
+/**
+ * A project made before 1.18: where its "." export is still the one
+ * `napi-zig new` wrote in 1.17 (or `addBrowserTypes` made) and its index.js
+ * still the generated loader (which sets module.exports to the addon),
+ * points an import in Node.js at index.mjs (MAIN_ENTRY), writes index.mjs's
+ * declarations, index.d.mts, and lists both in "files" (index.mjs itself is
+ * written next, from the build's declarations). A project with an
+ * index.mjs or index.d.mts of its own is left alone. Changes `project.pkg`;
+ * returns whether it did.
+ */
+export function addEsmEntry(project) {
+  const { pkg } = project
+  const entry = pkg.exports?.['.']
+  if (!entry || JSON.stringify(entry) !== JSON.stringify(TYPED_MAIN_ENTRY)) return false
+  const indexPath = join(project.dir, 'index.js')
+  if (!existsSync(indexPath) || !/^module\.exports = load\(\)$/m.test(readFileSync(indexPath, 'utf8'))) return false
+  const esmPath = join(project.dir, MAIN_ESM)
+  if (existsSync(esmPath) && !isGenerated(readFileSync(esmPath, 'utf8'))) return false
+  const typesPath = join(project.dir, 'index.d.mts')
+  const types = mainEsmTypes(pkg)
+  if (existsSync(typesPath) && readFileSync(typesPath, 'utf8') !== types) return false
+  writeFileSync(typesPath, types)
+  pkg.exports['.'] = structuredClone(MAIN_ENTRY)
+  if (Array.isArray(pkg.files)) {
+    for (const file of [MAIN_ESM, 'index.d.mts']) if (!pkg.files.includes(file)) pkg.files.push(file)
+  }
   return true
 }

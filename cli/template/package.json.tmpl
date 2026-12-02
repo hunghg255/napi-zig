@@ -8,8 +8,14 @@
   "exports": {
     ".": {
       "node": {
-        "types": "./index.d.ts",
-        "default": "./index.js"
+        "import": {
+          "types": "./index.d.mts",
+          "default": "./index.mjs"
+        },
+        "default": {
+          "types": "./index.d.ts",
+          "default": "./index.js"
+        }
       },
       "browser": {
         "types": "./browser.d.mts",
@@ -26,6 +32,8 @@
   "files": [
     "index.js",
     "index.d.ts",
+    "index.mjs",
+    "index.d.mts",
     "browser.mjs",
     "browser.d.mts"
   ],
