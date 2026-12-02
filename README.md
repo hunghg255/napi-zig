@@ -924,7 +924,15 @@ napi-zig build --all        # build mọi target trong package.json "napi.target
 napi-zig artifacts          # tạo npm/<target>/package.json (os/cpu/libc) + optionalDependencies
                             # (--out-dir: nơi build --out-dir ghi binary; --clean: xoá gói của target đã bỏ)
 napi-zig publish --dry-run  # kiểm tra; bỏ --dry-run để publish thật
+napi-zig doctor             # kiểm tra Zig, Node.js, package.json, build.zig.zon, npm/ (1.17)
 ```
+
+Version của gói chính, các gói `npm/<target>/` và pin trong
+`optionalDependencies` phải giống nhau (`publish` từ chối nếu lệch).
+Project tạo bằng `napi-zig new` có script `"version": "napi-zig version"`
+(1.17), nên `npm version patch && git push --follow-tags` tăng version, đồng
+bộ các gói nền tảng rồi commit và tag; không dùng `npm version` thì
+`napi-zig version patch` tự tăng tất cả.
 
 Bố cục giống các addon prebuilt phổ biến: gói chính chứa `index.js` (loader
 chọn binary theo nền tảng) và `index.d.ts`; mỗi nền tảng là một gói
