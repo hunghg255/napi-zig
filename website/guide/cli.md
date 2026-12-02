@@ -49,7 +49,7 @@ dependencies; projects made with `napi-zig new` list it as a dev
 dependency, so `npx napi-zig ...` uses that version.
 
 ```
-napi-zig new <name> [--napi-path <dir>] [--napi-url <url>]
+napi-zig new <name> [--wasm [--threads]] [--targets <list>] [--no-ci] [--package-manager <pm>] [--napi-path <dir>] [--napi-url <url>]
 napi-zig build [--target <id>]... [--all] [--debug] [--optimize <m>] [--glibc <ver>] [--dynamic-host] [-- <zig build args>]
 napi-zig build --watch [--target <id>]... [--debug] [--run <cmd>]
 napi-zig artifacts [--target <id>]... [--out-dir <dir>] [--clean]
@@ -61,12 +61,12 @@ napi-zig targets
 
 | Command | What it does |
 | --- | --- |
-| `new` | scaffolds a project: `src/lib.zig`, `build.zig`, the `index.js` loader, `browser.mjs`, tests, a GitHub Actions workflow |
+| `new` | scaffolds a project: `src/lib.zig`, `build.zig`, the `index.js` loader, `browser.mjs`, tests, a GitHub Actions workflow; options (1.19, experimental) pick the targets, add WebAssembly with a browser demo, drop the workflow or use pnpm, yarn or bun - see [Starting a project](#starting-a-project) |
 | `build` | runs `zig build` and writes `<name>.<target>.node` (+ `index.d.ts`) next to `package.json`; defaults to the host platform, optimized (`fast`); with `--watch` (experimental) it keeps rebuilding on changes - see [Rebuilding on changes](#rebuilding-on-changes) |
 | `artifacts` | creates `npm/<target>/` packages (with `os`, `cpu`, `libc`) and lists them in `optionalDependencies`; takes the binaries from `--out-dir` if `build` wrote them there; reports packages of targets no longer in `napi.targets`, and `--clean` removes them |
 | `publish` | verifies the packages, then `npm publish`es each platform package and finally the main one; `--dry-run` uploads nothing. A package whose version is already on the registry (`npm view`) is skipped, so after a partial failure - a network error, a rate limit - running it again publishes the rest; the main package goes out only once every platform package is there |
-| `version` | gives the main package and every `npm/<target>/` package one version and pins it in `optionalDependencies` (1.17): without an argument it syncs them to `package.json` (the form for npm's `version` script), with one it bumps them all - see [Releasing](#releasing) |
-| `doctor` | checks the toolchain and the project (1.17) - see [Checking the setup](#checking-the-setup) |
+| `version` | gives the main package and every `npm/<target>/` package one version and pins it in `optionalDependencies` (1.17; stable from 1.19): without an argument it syncs them to `package.json` (the form for npm's `version` script), with one it bumps them all - see [Releasing](#releasing) |
+| `doctor` | checks the toolchain and the project (1.17; stable from 1.19) - see [Checking the setup](#checking-the-setup) |
 | `targets` | lists the target ids |
 
 Configuration lives in `package.json`:
@@ -79,6 +79,44 @@ Configuration lives in `package.json`:
   }
 }
 ```
+
+### Starting a project
+
+`napi-zig new my-addon` starts from the eight usual native targets, npm
+and a GitHub Actions workflow. Options (1.19, experimental) start
+elsewhere; without them nothing changes:
+
+```sh
+npx @hunghg255/napi-zig-cli new my-addon --wasm                # + wasm32-wasi and a browser demo
+npx @hunghg255/napi-zig-cli new my-addon --wasm --threads      # + wasm32-wasi-threads too
+npx @hunghg255/napi-zig-cli new my-addon --targets linux-x64-gnu,darwin-arm64,win32-x64
+npx @hunghg255/napi-zig-cli new my-addon --package-manager pnpm --no-ci
+```
+
+| Option | What it changes |
+| --- | --- |
+| `--targets <list>` | the initial `napi.targets` (comma-separated, checked against `napi-zig targets`); the workflow tests on the runners that can run them - Linux x64/arm64, macOS (darwin-x64 under Rosetta 2), Windows x64, and every OS when there is a wasm target - and has no test job when none can |
+| `--wasm` | adds `wasm32-wasi` (with `--threads`, also `wasm32-wasi-threads`; a wasm id in `--targets` does the same): emnapi as devDependencies, `build:wasm` and `demo` scripts, the `<package>/<target>/load` (...) exports, `test/wasm.test.mjs`, a browser demo in `demo/`, and a workflow that tests the wasm build on every OS |
+| `--no-ci` | no `.github/workflows/ci.yml` |
+| `--package-manager <pm>` | `npm` (default), `pnpm`, `yarn` or `bun`: the next steps printed and the workflow's setup, install, `napi-zig` and test commands; yarn also gets a `.yarnrc.yml` with `nodeLinker: node-modules` |
+
+With `--wasm`:
+
+```sh
+npm install
+npm run build:wasm     # napi-zig build --target wasm32-wasi
+npm test               # test/wasm.test.mjs too: the Node.js loader and the browser loader
+npm run demo           # http://localhost:5173/demo/
+```
+
+The demo page imports the addon as an app would -
+`import { load } from 'my-addon/wasm32-wasi/load'` - and `demo/serve.mjs`,
+a small server with no dependencies, resolves that to the local build and
+emnapi to `node_modules`, as a bundler's dev server would, with the
+cross-origin isolation headers the threaded build needs. With only
+`wasm32-wasi-threads` the demo runs the addon in a module worker. In an
+app, a bundler does the same from the published packages: see
+[WebAssembly](/guide/webassembly).
 
 ### Targets
 
@@ -184,6 +222,8 @@ Zig build
 The exit code is 1 when there is an error, so CI can run it before
 publishing. `--json` prints the report for tools:
 `{ ok, errors, warnings, dir, checks: [{ section, status, message, hint? }] }`.
+Both are stable from 1.19; which checks run and their wording may still
+change in a minor release.
 
 ### Releasing
 
@@ -248,3 +288,11 @@ good default:
 3. **publish** (on a `v*` tag): `napi-zig artifacts` and
    `napi-zig publish --provenance`, with an npm token in the `NPM_TOKEN`
    secret.
+
+From 1.19 the test matrix follows `napi.targets` (`--targets`): only the
+runners that can run a listed binary, every OS when a wasm target can
+stand in, and no test job when no runner can. A project made with
+`--wasm` also installs emnapi in the test job, so `test/wasm.test.mjs`
+runs everywhere; one made with `--package-manager` sets up and uses pnpm,
+Yarn or Bun in every job (`napi-zig publish` still runs `npm publish`).
+`--no-ci` leaves the workflow out.

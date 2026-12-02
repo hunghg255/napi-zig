@@ -5,6 +5,8 @@ Node.js addons written in Zig. No dependencies; it drives `zig build`.
 
 ```
 napi-zig new <name> [--napi-path <dir>]   scaffold a project (with a CI workflow)
+    [--wasm [--threads]] [--targets <list>] [--no-ci] [--package-manager <pm>]
+                                          (1.19, experimental) starting points: see below
 napi-zig build [--target <id>]... [--all] build <name>.<target>.node + index.d.ts (+ index.mjs)
 napi-zig build --watch [--run <cmd>]      rebuild on every change (experimental)
 napi-zig artifacts [--out-dir <dir>] [--clean]  create npm/<target>/ packages
@@ -122,6 +124,60 @@ the main package - `wasm/<target>/`, exported as `<package>/<target>`,
 its `exports` map where missing and `wasm` to `files`. See "Bundlers" in
 docs/API.md.
 
+## Starting points
+
+`napi-zig new <name>` scaffolds the source, `build.zig`, the loaders,
+tests and a GitHub Actions workflow for the eight usual native targets.
+Options (1.19, experimental) start from somewhere else; without them the
+project is the same as before:
+
+```sh
+napi-zig new my-addon --wasm                       # + wasm32-wasi, a browser demo
+napi-zig new my-addon --wasm --threads             # + wasm32-wasi and wasm32-wasi-threads
+napi-zig new my-addon --targets linux-x64-gnu,darwin-arm64,win32-x64
+napi-zig new my-addon --package-manager pnpm --no-ci
+```
+
+- `--targets <list>`: the initial `napi.targets`, comma-separated (or the
+  flag repeated), checked against `napi-zig targets`. The workflow tests
+  on the GitHub runners that can run them - Linux x64 and arm64, macOS
+  (darwin-x64 under Rosetta 2), Windows x64; with a wasm target, every
+  OS, through the wasm fallback where there is no native binary - and has
+  no test job if none can (musl, FreeBSD, Android alone).
+- `--wasm` adds `wasm32-wasi` to the targets, `--threads` (with it) also
+  `wasm32-wasi-threads`; listing either in `--targets` does the same.
+  The project then gets `@emnapi/core`, `@emnapi/runtime` and
+  `@emnapi/wasi-threads` as devDependencies (to load the wasm build
+  locally), the scripts `build:wasm` (`napi-zig build --target
+  wasm32-wasi ...`) and `demo`, the main package's
+  `<package>/<target>[/load|/wasm|/worker]` exports that `artifacts`
+  would add, a `browser.mjs` naming the flavour it has, and:
+  - `test/wasm.test.mjs`: the wasm build through its Node.js loader, and
+    the single-threaded one through the loader browsers use (given the
+    `.wasm`'s bytes); skipped until `build:wasm` has run. The workflow
+    uploads the browser loaders with the binaries and installs emnapi in
+    the test job, so this runs on every OS.
+  - `demo/`: `index.html` and `main.mjs`, which imports `load()` from
+    `<package>/wasm32-wasi/load` as an app would (with only the threaded
+    flavour, in a module worker: `worker.mjs`), and `serve.mjs`, a
+    dependency-free server (`npm run demo`, `http://localhost:5173/demo/`)
+    that resolves the imports of packages to the local build and to
+    `node_modules` as a bundler's dev server would, and makes the page
+    cross-origin isolated, as threads need.
+- `--no-ci`: no `.github/workflows/ci.yml`.
+- `--package-manager npm|pnpm|yarn|bun` (default `npm`): the commands of
+  the next steps `new` prints and of the workflow - setting up pnpm, Yarn
+  (corepack) or Bun, installing (not frozen, so that the first push works
+  before a lockfile is committed; make it strict once it is), and running
+  `napi-zig` (`pnpm exec`, `yarn`, `bunx`) and the tests (`pnpm test`,
+  `yarn test`, `bun run test`). With yarn, `.yarnrc.yml` sets
+  `nodeLinker: node-modules`. Publishing still goes through `npm
+  publish`.
+
+The CLI's tests generate each kind of project, build it with Zig, run its
+tests and `napi-zig doctor`, and open the demo page in Chromium where
+Playwright is installed.
+
 ## Rebuilding on changes
 
 `napi-zig build --watch` (1.18, experimental) keeps running and rebuilds
@@ -175,7 +231,7 @@ as well, but the loop is not tested there yet.
 
 ## Checking the setup
 
-`napi-zig doctor` (1.17) prints a checklist of what building and publishing
+`napi-zig doctor` (1.17; stable from 1.19) prints a checklist of what building and publishing
 need, with `✓` (fine), `!` (a warning), `✗` (an error) and `i` (a note),
 and a hint under each problem:
 
@@ -201,14 +257,15 @@ It exits with code 1 if there is an error (warnings do not count), so CI
 can run it before a release. `--json` prints the report as
 `{ ok, errors, warnings, dir, checks: [{ section, status, message, hint? }] }`
 with `status` one of `ok`, `warning`, `error`, `info`. Outside a project only
-the toolchain is checked.
+the toolchain is checked. The exit code and the JSON fields are stable
+(1.19); which checks run and their wording may change in a minor release.
 
 ## Versions and releases
 
 The main package and every `npm/<target>/` package must carry the same
 version, and `optionalDependencies` must pin the platform packages to it -
-`publish` refuses to start otherwise. `napi-zig version` (1.17) keeps them
-together. It edits only the version strings, so the files keep their
+`publish` refuses to start otherwise. `napi-zig version` (1.17; stable from
+1.19) keeps them together. It edits only the version strings, so the files keep their
 indentation and layout.
 
 - `napi-zig version` (no argument) syncs: it takes the version in
