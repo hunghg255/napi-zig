@@ -194,7 +194,7 @@ and 24, and publishes when you push a `v*` tag (it needs an npm automation token
 in the `NPM_TOKEN` repository secret, and publishes with `--provenance`).
 
 ```sh
-npm version patch
+npm version patch          # its "version" script, napi-zig version, keeps npm/ in step
 git push --follow-tags
 ```
 

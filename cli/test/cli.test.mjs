@@ -279,6 +279,8 @@ describe('napi-zig', () => {
     assert.deepEqual(pkg.exports['.'], { types: './index.d.ts', node: './index.js', browser: './browser.mjs', default: './index.js' })
     assert.match(readFileSync(join(project, 'browser.mjs'), 'utf8'), /export \{ default, load \} from '@acme\/hello-zig-wasm32-wasi'/)
     assert.match(readFileSync(join(project, 'build.zig.zon'), 'utf8'), /\.name = \.hello_zig,/)
+    // "npm version <type>" keeps the platform packages in step.
+    assert.equal(pkg.scripts.version, 'napi-zig version')
     // The workflow: no retired runner, current Node.js versions, darwin-x64
     // tested with an x64 Node.js on Apple silicon, every job time-limited.
     const workflow = readFileSync(join(project, '.github', 'workflows', 'ci.yml'), 'utf8')

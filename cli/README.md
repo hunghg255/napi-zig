@@ -10,6 +10,8 @@ napi-zig artifacts [--out-dir <dir>] [--clean]  create npm/<target>/ packages
 napi-zig publish [--dry-run]              npm publish the platform packages, then the main one
                                           (skips what is already on the registry: run it again
                                           after a partial failure)
+napi-zig version [<newversion> | patch | minor | major | prerelease ...]
+                                          one version for the main and the npm/<target>/ packages
 napi-zig targets                          list supported targets
 ```
 
@@ -98,5 +100,49 @@ the main package - `wasm/<target>/`, exported as `<package>/<target>`,
 `<package>/<target>/load`, `/wasm` and `/worker` - adding the subpaths to
 its `exports` map where missing and `wasm` to `files`. See "Bundlers" in
 docs/API.md.
+
+## Versions and releases
+
+The main package and every `npm/<target>/` package must carry the same
+version, and `optionalDependencies` must pin the platform packages to it -
+`publish` refuses to start otherwise. `napi-zig version` (1.17) keeps them
+together. It edits only the version strings, so the files keep their
+indentation and layout.
+
+- `napi-zig version` (no argument) syncs: it takes the version in
+  `package.json` and writes it into each `npm/<target>/package.json` and the
+  `optionalDependencies` pins.
+- `napi-zig version <newversion>` or `major`, `minor`, `patch`, `premajor`,
+  `preminor`, `prepatch`, `prerelease` (with `--preid <id>`, as
+  `npm version` takes them) bumps all of them, and `package-lock.json`'s own
+  version. It does not commit or tag. It refuses when the packages are not
+  in sync to begin with (run it without an argument first) or the git
+  working tree has uncommitted changes to tracked files; `--force` skips
+  both checks.
+- `--dry-run` shows what would change.
+
+The recommended flow goes through `npm version`, which checks the working
+tree, bumps `package.json`, runs the `version` script, then commits and
+tags - the way napi-rs projects use `napi version`. Projects made with
+`napi-zig new` (1.17) have the script:
+
+```json
+"scripts": {
+  "version": "napi-zig version"
+}
+```
+
+```sh
+npm version patch            # or minor, major, prerelease --preid beta, 1.4.0
+git push --follow-tags       # the generated CI workflow publishes v* tags
+```
+
+npm adds `package.json` (and `package-lock.json`) to the release commit
+itself. If you commit `npm/` (new projects ignore it: CI recreates it with
+`napi-zig artifacts`), stage it too: `"version": "napi-zig version && git
+add npm"`. As the `version` script, `napi-zig version` only syncs - given a
+version there it stops, since `npm version` has decided it already. With
+pnpm or yarn, which do not run a `version` script the same way, bump with
+`napi-zig version patch` and commit and tag yourself.
 
 The `zig` executable is taken from `PATH` (override with `NAPI_ZIG_ZIG`).

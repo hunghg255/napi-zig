@@ -53,6 +53,7 @@ napi-zig new <name> [--napi-path <dir>] [--napi-url <url>]
 napi-zig build [--target <id>]... [--all] [--debug] [--optimize <m>] [--glibc <ver>] [--dynamic-host] [-- <zig build args>]
 napi-zig artifacts [--target <id>]... [--out-dir <dir>] [--clean]
 napi-zig publish [--dry-run] [--tag <tag>] [--otp <code>] [--provenance] [--access <a>]
+napi-zig version [<newversion> | major | minor | patch | premajor | preminor | prepatch | prerelease] [--preid <id>] [--dry-run] [--force]
 napi-zig targets
 ```
 
@@ -62,6 +63,7 @@ napi-zig targets
 | `build` | runs `zig build` and writes `<name>.<target>.node` (+ `index.d.ts`) next to `package.json`; defaults to the host platform, optimized (`fast`) |
 | `artifacts` | creates `npm/<target>/` packages (with `os`, `cpu`, `libc`) and lists them in `optionalDependencies`; takes the binaries from `--out-dir` if `build` wrote them there; reports packages of targets no longer in `napi.targets`, and `--clean` removes them |
 | `publish` | verifies the packages, then `npm publish`es each platform package and finally the main one; `--dry-run` uploads nothing. A package whose version is already on the registry (`npm view`) is skipped, so after a partial failure - a network error, a rate limit - running it again publishes the rest; the main package goes out only once every platform package is there |
+| `version` | gives the main package and every `npm/<target>/` package one version and pins it in `optionalDependencies` (1.17): without an argument it syncs them to `package.json` (the form for npm's `version` script), with one it bumps them all - see [Releasing](#releasing) |
 | `targets` | lists the target ids |
 
 Configuration lives in `package.json`:
@@ -107,6 +109,42 @@ my-addon/                      the main package
 
 Each platform package declares `os` / `cpu` (and `libc` on Linux), so npm
 installs only the matching one from `optionalDependencies`.
+
+### Releasing
+
+`publish` refuses to start unless the main package, every `npm/<target>/`
+package and the `optionalDependencies` pins carry the same version.
+`napi-zig version` keeps them together, editing only the version strings
+(indentation and layout stay). Let `npm version` drive it, as napi-rs
+projects do with `napi version`: projects made with `napi-zig new` have
+
+```json
+"scripts": {
+  "version": "napi-zig version"
+}
+```
+
+and a release is
+
+```sh
+npm version patch            # minor, major, prerelease --preid beta, or 1.4.0
+git push --follow-tags       # CI publishes v* tags
+```
+
+`npm version` checks that the git working tree is clean, bumps
+`package.json`, runs the `version` script - `napi-zig version` without an
+argument syncs the platform packages to the new version - and commits and
+tags. npm stages `package.json` and `package-lock.json` itself; if you
+commit `npm/` (new projects ignore it, CI recreates it with `artifacts`),
+make the script `napi-zig version && git add npm`.
+
+Without `npm version` (pnpm, yarn), `napi-zig version patch` (or `minor`,
+`major`, `premajor`, `preminor`, `prepatch`, `prerelease --preid <id>`, or a
+version) bumps everything, `package-lock.json`'s version included, without
+committing or tagging. It refuses when the packages are out of sync to begin
+with (sync them first with `napi-zig version`) or tracked files have
+uncommitted changes; `--force` skips both checks, `--dry-run` writes
+nothing.
 
 ### Environment variables
 

@@ -5,6 +5,33 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
+## [Unreleased]
+
+### Added
+
+- **`napi-zig version`** (experimental): one version for the main package
+  and every `npm/<target>/` package, pinned in `optionalDependencies`.
+  Without an argument it syncs them to the version in `package.json` -
+  the form for npm's `version` script, which runs after `npm version` has
+  bumped `package.json` and before it commits and tags (as napi-rs
+  projects use `napi version`). With `<newversion>`, `major`, `minor`,
+  `patch`, `premajor`, `preminor`, `prepatch` or `prerelease` (`--preid`)
+  it bumps them all, and `package-lock.json`'s version, without committing
+  or tagging, for pnpm and yarn users; it refuses when the packages are out
+  of sync to begin with or tracked files have uncommitted changes
+  (`--force`), and stops when given a version while running as npm's
+  `version` script. `--dry-run` writes nothing. Only the version strings
+  are edited, so the files keep their formatting. New projects have
+  `"version": "napi-zig version"` in their scripts; the release flow
+  (`npm version patch && git push --follow-tags`) is described in the CLI
+  README and the CLI guide.
+
+### Changed
+
+- `napi-zig publish` names `napi-zig version` as the fix when a platform
+  package or an `optionalDependencies` pin does not carry the main
+  package's version (it already refused to publish them).
+
 ## [1.16.0]
 
 ### Added

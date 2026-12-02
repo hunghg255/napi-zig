@@ -190,9 +190,18 @@ publish khi bạn push tag `v*` (cần npm automation token trong secret
 `NPM_TOKEN` của repo; publish kèm `--provenance`).
 
 ```sh
-npm version patch
+npm version patch          # script "version" của nó, napi-zig version, giữ npm/ cùng phiên bản
 git push --follow-tags
 ```
+
+`npm version` kiểm tra git sạch, tăng version trong `package.json`, chạy
+script `version` rồi commit và tạo tag. Project tạo bằng `napi-zig new` có
+sẵn `"version": "napi-zig version"`: không có tham số, lệnh này đồng bộ
+version của mọi gói `npm/<target>/` và các pin trong `optionalDependencies`
+theo `package.json` (`publish` từ chối chạy khi chúng lệch nhau). Không dùng
+`npm version` (pnpm, yarn) thì `napi-zig version patch` (hoặc `minor`,
+`major`, `prerelease --preid beta`, một version cụ thể) tự tăng tất cả, không
+commit hay tag; `--dry-run` chỉ in ra những gì sẽ đổi.
 
 ## Không dùng CLI
 
