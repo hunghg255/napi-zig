@@ -106,7 +106,7 @@ xem [docs/API.md](docs/API.md#supported-versions)).
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon
 cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.16.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.17.0
 npm install
 npm run build        # -> my-addon.<platform>.node + index.d.ts
 npm test
@@ -118,7 +118,7 @@ workflow GitHub Actions (build mọi nền tảng, test, publish).
 ### Tự cấu hình
 
 ```sh
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.16.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.17.0
 ```
 
 `build.zig`:
@@ -924,7 +924,15 @@ napi-zig build --all        # build mọi target trong package.json "napi.target
 napi-zig artifacts          # tạo npm/<target>/package.json (os/cpu/libc) + optionalDependencies
                             # (--out-dir: nơi build --out-dir ghi binary; --clean: xoá gói của target đã bỏ)
 napi-zig publish --dry-run  # kiểm tra; bỏ --dry-run để publish thật
+napi-zig doctor             # kiểm tra Zig, Node.js, package.json, build.zig.zon, npm/ (1.17)
 ```
+
+Version của gói chính, các gói `npm/<target>/` và pin trong
+`optionalDependencies` phải giống nhau (`publish` từ chối nếu lệch).
+Project tạo bằng `napi-zig new` có script `"version": "napi-zig version"`
+(1.17), nên `npm version patch && git push --follow-tags` tăng version, đồng
+bộ các gói nền tảng rồi commit và tag; không dùng `npm version` thì
+`napi-zig version patch` tự tăng tất cả.
 
 Bố cục giống các addon prebuilt phổ biến: gói chính chứa `index.js` (loader
 chọn binary theo nền tảng) và `index.d.ts`; mỗi nền tảng là một gói
@@ -1025,17 +1033,17 @@ thao tác mỗi giây (trung vị):
 
 | | napi-zig | C (Node-API) | napi-rs 3 |
 | --- | ---: | ---: | ---: |
-| `add(1, 2)` | 28.1M | 38.1M | 17.9M |
-| `greet('napi-zig')` | 13.5M | 8.8M | 7.3M |
-| `counter.inc()` (method) | 16.9M | 20.2M | 4.7M |
-| `sumBuffer(64 KiB)` (`@Vector`) | 534.7k | 379.3k | 177.3k |
-| `upperAscii` (chuỗi UTF-8 64 KiB vào và ra) | 8.4k | 5.1k | 7.7k |
-| `new Particle(x, y, z)` (tạo + GC) | 684.3k | 1.4M | 540.0k |
-| `summarizeOrders` (100 object lồng nhau) | 9.6k | - | 6.7k |
-| `await addAsync(1, 2)` | 32.4k | 31.4k | 30.0k |
-| thread-safe function, mỗi lần gọi | 2.7M | 3.0M | 1.4M |
+| `add(1, 2)` | 20.9M | 29.7M | 14.5M |
+| `greet('napi-zig')` | 11.1M | 7.0M | 5.5M |
+| `counter.inc()` (method) | 16.0M | 20.2M | 4.4M |
+| `sumBuffer(64 KiB)` (`@Vector`) | 593.5k | 334.5k | 155.7k |
+| `upperAscii` (chuỗi UTF-8 64 KiB vào và ra) | 9.1k | 5.2k | 7.3k |
+| `new Particle(x, y, z)` (tạo + GC) | 816.4k | 1.3M | 606.5k |
+| `summarizeOrders` (100 object lồng nhau) | 8.8k | - | 5.8k |
+| `await addAsync(1, 2)` | 36.8k | 37.2k | 36.4k |
+| thread-safe function, mỗi lần gọi | 1.7M | 1.8M | 1.3M |
 
-Chi phí gọi hàm cách C viết tay khoảng 25% (napi-zig kiểm tra kiểu/khoảng
+Chi phí gọi hàm cách C viết tay khoảng 30% (napi-zig kiểm tra kiểu/khoảng
 giá trị của mọi đối số) và nhanh hơn hoặc ngang napi-rs 3 ở hầu hết các
 workload (ngoại lệ: xem bench/README.md).
 
@@ -1181,6 +1189,13 @@ và bản trình duyệt của gói wasm. Lịch sử thay đổi:
   lớn nên viết bằng `@Vector` (xem `examples/buffer`, nhanh hơn ~6 lần).
 
 ## Lộ trình
+
+1.17: `napi.Iterator` nhanh hơn khoảng 20% (ngang generator class đồng bộ);
+gói wasm và gói chính có kiểu TypeScript đúng ở mọi chế độ resolution (NodeNext,
+Node16, Bundler; ESM và CJS; npm và pnpm); CLI có `napi-zig version` (nâng/đồng
+bộ version của gói chính và các gói `npm/<target>/`) và `napi-zig doctor`
+(kiểm tra môi trường build/release), đều thử nghiệm; bảng benchmark chạy lại
+với napi-rs 3.
 
 1.16: `napi.InstanceData(T)` lên mức ổn định; các hàm chờ chặn của
 `napi.Latch(T)` / `napi.Channel(T)` gọi trên thread JS trả về
@@ -1409,7 +1424,7 @@ Quick start:
 
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon && cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.16.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.17.0
 npm install && npm run build && npm test
 ```
 
@@ -1442,7 +1457,7 @@ publishes them (`napi-zig publish --dry-run` to rehearse; a publish that
 stopped halfway resumes when run again, skipping what is on the registry). The loaders read
 the threaded module's memory bounds from the `.wasm` itself (1.7), so
 `"napi": { "wasm": ... }` in package.json is only an override now. Call overhead is within about
-25% of hand-written C, and napi-zig is ahead of or on par with napi-rs 3 on
+30% of hand-written C, and napi-zig is ahead of or on par with napi-rs 3 on
 almost every workload measured ([benchmarks](bench/README.md)). Large
 arrays are converted 1024 elements at a time, each chunk in a handle scope
 of its own, so their handle memory stays flat (#36; `zig build
@@ -1509,7 +1524,14 @@ are copies (written back when the call returns), Node-API errors name only
 the status, and each load is a separate instance (see
 [docs/API.md](docs/API.md#webassembly)).
 
-**Roadmap.** Done in 1.16: `napi.InstanceData(T)` is stable; the
+**Roadmap.** Done in 1.17: `napi.Iterator` is about 20% faster (level
+with a sync generator class); the wasm packages and the main package have
+correct TypeScript types in every resolution mode (NodeNext, Node16,
+Bundler; ESM and CJS; npm and pnpm layouts); the CLI gains
+`napi-zig version` (bump or sync the main and `npm/<target>/` packages)
+and `napi-zig doctor` (diagnose a build and release setup), both
+experimental; the benchmark tables are regenerated against napi-rs 3.
+Done in 1.16: `napi.InstanceData(T)` is stable; the
 blocking waits of `napi.Latch(T)` / `napi.Channel(T)` fail with
 `error.WouldDeadlock` on a JS thread instead of hanging; a task that
 cannot be made (out of memory) releases the handles it was given

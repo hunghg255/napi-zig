@@ -5,6 +5,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, re
 import { tmpdir } from 'node:os'
 import { dirname, join, parse, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
 import * as zlib from 'node:zlib'
 import { crc32, fingerprint, zigName } from '../lib/new.mjs'
 import { buildsNative, optimizeMode, zigBuildArgs } from '../lib/build.mjs'
@@ -12,7 +13,9 @@ import { ANDROID_API, TARGETS, androidLibcFile, findTarget, hostTargetId, target
 import { createUniversal, machoArch, readUniversal } from '../lib/macho.mjs'
 import { isPublished, npmCommand } from '../lib/publish.mjs'
 import { wasmMemoryImport } from '../lib/wasm-memory.mjs'
+import { MAIN_ENTRY } from '../lib/artifacts.mjs'
 import { typecheckBrowserApp } from '../../tests/typecheck.mjs'
+import { typecheckMatrix, untar } from './type-matrix.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const cli = resolve(here, '..', 'bin', 'napi-zig.mjs')
@@ -269,16 +272,26 @@ describe('napi-zig', () => {
   test('new scaffolds a project', () => {
     const result = napiZig(['new', '@acme/hello-zig', '--napi-path', repo], tmp)
     assert.equal(result.status, 0, result.output)
-    for (const file of ['package.json', 'build.zig', 'build.zig.zon', 'src/lib.zig', 'index.js', 'browser.mjs', '.gitignore', 'test/index.test.js', '.github/workflows/ci.yml']) {
+    for (const file of ['package.json', 'build.zig', 'build.zig.zon', 'src/lib.zig', 'index.js', 'browser.mjs', 'browser.d.mts', '.gitignore', 'test/index.test.js', '.github/workflows/ci.yml']) {
       assert.ok(existsSync(join(project, file)), `${file} should exist`)
     }
     const pkg = JSON.parse(readFileSync(join(project, 'package.json'), 'utf8'))
     assert.equal(pkg.name, '@acme/hello-zig')
     assert.equal(pkg.napi.name, 'hello-zig')
-    // Node.js gets index.js (native, then wasm); browsers and bundlers browser.mjs.
-    assert.deepEqual(pkg.exports['.'], { types: './index.d.ts', node: './index.js', browser: './browser.mjs', default: './index.js' })
+    // Node.js gets index.js (native, then wasm); browsers and bundlers
+    // browser.mjs; each with its declarations (1.17).
+    assert.deepEqual(pkg.exports['.'], {
+      node: { types: './index.d.ts', default: './index.js' },
+      browser: { types: './browser.d.mts', default: './browser.mjs' },
+      types: { import: './browser.d.mts', default: './index.d.ts' },
+      default: './index.js',
+    })
+    assert.deepEqual(pkg.exports['.'], MAIN_ENTRY)
     assert.match(readFileSync(join(project, 'browser.mjs'), 'utf8'), /export \{ default, load \} from '@acme\/hello-zig-wasm32-wasi'/)
+    assert.match(readFileSync(join(project, 'browser.d.mts'), 'utf8'), /^export \{ default, load \} from '@acme\/hello-zig-wasm32-wasi'$/m)
     assert.match(readFileSync(join(project, 'build.zig.zon'), 'utf8'), /\.name = \.hello_zig,/)
+    // "npm version <type>" keeps the platform packages in step.
+    assert.equal(pkg.scripts.version, 'napi-zig version')
     // The workflow: no retired runner, current Node.js versions, darwin-x64
     // tested with an x64 Node.js on Apple silicon, every job time-limited.
     const workflow = readFileSync(join(project, '.github', 'workflows', 'ci.yml'), 'utf8')
@@ -291,6 +304,14 @@ describe('napi-zig', () => {
     assert.match(workflow, /^permissions:\n {2}contents: read$/m)
     assert.equal(napiZig(['new', '@acme/hello-zig'], tmp).status, 1, 'refuses to overwrite')
     assert.equal(napiZig(['new', 'Not A Name'], tmp).status, 1)
+  })
+
+  test('doctor finds nothing wrong with a new project', () => {
+    const result = napiZig(['doctor', '--json'], project)
+    assert.equal(result.status, 0, result.output)
+    const report = JSON.parse(result.stdout)
+    assert.deepEqual(report.checks.filter((check) => check.status === 'error'), [])
+    assert.ok(report.checks.some((check) => check.status === 'ok' && /^Zig 0\.17\./.test(check.message)), result.stdout)
   })
 
   test('build produces a loadable addon and declarations for the host', { timeout: 300_000 }, () => {
@@ -388,6 +409,8 @@ describe('napi-zig', () => {
     const original = readFileSync(packagePath, 'utf8')
     const browserPath = join(project, 'browser.mjs')
     const originalBrowser = readFileSync(browserPath, 'utf8')
+    const typesPath = join(project, 'browser.d.mts')
+    const originalTypes = readFileSync(typesPath, 'utf8')
     try {
       const pkg = JSON.parse(original)
       pkg.napi.targets = [hostTargetId(), 'wasm32-wasi-threads']
@@ -395,12 +418,30 @@ describe('napi-zig', () => {
       let result = napiZig(['artifacts', '--target', hostTargetId()], project)
       assert.equal(result.status, 0, result.output)
       assert.match(readFileSync(browserPath, 'utf8'), /^export \{ default, load \} from '@acme\/hello-zig-wasm32-wasi-threads'$/m)
+      // Its declarations with it (1.17).
+      const types = readFileSync(typesPath, 'utf8')
+      assert.match(types, /^export \{ default, load \} from '@acme\/hello-zig-wasm32-wasi-threads'$/m)
+      assert.match(types, /^export type \{ Addon, LoadOptions \} from '@acme\/hello-zig-wasm32-wasi-threads'$/m)
       // Both flavours: the single-threaded one, which needs no isolation.
       pkg.napi.targets = [hostTargetId(), 'wasm32-wasi-threads', 'wasm32-wasi']
       writeFileSync(packagePath, JSON.stringify(pkg, null, 2))
       result = napiZig(['artifacts', '--target', hostTargetId()], project)
       assert.equal(result.status, 0, result.output)
       assert.equal(readFileSync(browserPath, 'utf8'), originalBrowser)
+      assert.equal(readFileSync(typesPath, 'utf8'), originalTypes)
+      // A project made before 1.17: its "." export gets a types condition
+      // per branch, and browser.d.mts for the flavour browser.mjs loads.
+      pkg.exports['.'] = { types: './index.d.ts', node: './index.js', browser: './browser.mjs', default: './index.js' }
+      pkg.files = pkg.files.filter((file) => file !== 'browser.d.mts')
+      writeFileSync(packagePath, JSON.stringify(pkg, null, 2))
+      rmSync(typesPath)
+      result = napiZig(['artifacts', '--target', hostTargetId()], project)
+      assert.equal(result.status, 0, result.output)
+      assert.match(result.stdout, /gives each condition of "\." its declarations/)
+      const migrated = JSON.parse(readFileSync(packagePath, 'utf8'))
+      assert.deepEqual(migrated.exports['.'], MAIN_ENTRY)
+      assert.ok(migrated.files.includes('browser.d.mts'))
+      assert.equal(readFileSync(typesPath, 'utf8'), originalTypes)
       // A browser.mjs written by hand stays as it is.
       writeFileSync(browserPath, "export { default } from './my-loader.mjs'\n")
       pkg.napi.targets = [hostTargetId(), 'wasm32-wasi-threads']
@@ -408,9 +449,18 @@ describe('napi-zig', () => {
       result = napiZig(['artifacts', '--target', hostTargetId()], project)
       assert.equal(result.status, 0, result.output)
       assert.equal(readFileSync(browserPath, 'utf8'), "export { default } from './my-loader.mjs'\n")
+      // (Nor does a project with such a browser.mjs get browser.d.mts.)
+      pkg.exports['.'] = { types: './index.d.ts', node: './index.js', browser: './browser.mjs', default: './index.js' }
+      writeFileSync(packagePath, JSON.stringify(pkg, null, 2))
+      rmSync(typesPath)
+      result = napiZig(['artifacts', '--target', hostTargetId()], project)
+      assert.equal(result.status, 0, result.output)
+      assert.equal(existsSync(typesPath), false)
+      assert.equal(JSON.parse(readFileSync(packagePath, 'utf8')).exports['.'].types, './index.d.ts')
     } finally {
       writeFileSync(packagePath, original)
       writeFileSync(browserPath, originalBrowser)
+      writeFileSync(typesPath, originalTypes)
     }
   })
 
@@ -482,7 +532,7 @@ process.exit(1)
     assert.equal(platform.name, `@acme/hello-zig-${host}`)
     assert.deepEqual(platform.files.map((f) => f.path).sort(), [`hello-zig.${host}.node`, 'package.json'])
     const main = pack(project)
-    assert.deepEqual(main.files.map((f) => f.path).sort(), ['browser.mjs', 'index.d.ts', 'index.js', 'package.json'])
+    assert.deepEqual(main.files.map((f) => f.path).sort(), ['browser.d.mts', 'browser.mjs', 'index.d.ts', 'index.js', 'package.json'])
   })
 
   // emnapi, from the repository's development dependencies (npm install at
@@ -497,6 +547,7 @@ process.exit(1)
     const singleFiles = [
       'hello-zig.wasm32-wasi.wasm',
       'hello-zig.wasm32-wasi.d.mts',
+      'hello-zig.wasm32-wasi.d.cts',
       'hello-zig.wasm32-wasi.cjs',
       'hello-zig.wasm32-wasi.browser.mjs',
       'hello-zig.wasm32-wasi.browser-load.mjs',
@@ -507,6 +558,7 @@ process.exit(1)
     const threadedFiles = [
       'hello-zig.wasm32-wasi-threads.wasm',
       'hello-zig.wasm32-wasi-threads.d.mts',
+      'hello-zig.wasm32-wasi-threads.d.cts',
       'hello-zig.wasm32-wasi-threads.cjs',
       'hello-zig.wasm32-wasi-threads.worker.cjs',
       'hello-zig.wasm32-wasi-threads.browser.mjs',
@@ -526,12 +578,16 @@ process.exit(1)
     assert.equal(single.name, '@acme/hello-zig-wasm32-wasi')
     assert.equal(single.main, 'hello-zig.wasm32-wasi.cjs')
     assert.equal(single.browser, 'hello-zig.wasm32-wasi.browser.mjs')
-    assert.deepEqual(single.exports['.'], {
-      node: './hello-zig.wasm32-wasi.cjs',
-      browser: './hello-zig.wasm32-wasi.browser.mjs',
-      import: './hello-zig.wasm32-wasi.browser.mjs',
-      default: './hello-zig.wasm32-wasi.cjs',
-    })
+    assert.equal(single.types, 'hello-zig.wasm32-wasi.d.cts')
+    // Each branch with its declarations (1.17): the CommonJS loader's are
+    // the addon's, as a CommonJS module.
+    const loaderEntry = { types: './hello-zig.wasm32-wasi.d.cts', default: './hello-zig.wasm32-wasi.cjs' }
+    const browserEntry = { types: './hello-zig.wasm32-wasi.browser.d.mts', default: './hello-zig.wasm32-wasi.browser.mjs' }
+    assert.deepEqual(single.exports['.'], { node: loaderEntry, browser: browserEntry, import: browserEntry, default: loaderEntry })
+    assert.equal(
+      readFileSync(join(project, 'npm', 'wasm32-wasi', 'hello-zig.wasm32-wasi.d.cts'), 'utf8'),
+      readFileSync(join(project, 'npm', 'wasm32-wasi', 'hello-zig.wasm32-wasi.d.mts'), 'utf8'),
+    )
     // For bundlers that copy neither assets nor workers by themselves (1.15),
     // with declarations (1.16).
     assert.deepEqual(single.exports['./load'], {
@@ -594,16 +650,7 @@ process.exit(1)
 
     const consumer = join(tmp, 'consumer')
     const modules = join(consumer, 'node_modules')
-    const install = (file, name) => {
-      const dir = join(modules, name)
-      mkdirSync(dir, { recursive: true })
-      // (Relative paths: GNU tar reads C:\... as a remote host.)
-      const untar = spawnSync('tar', ['-xzf', relative(dirname(file), file), '-C', relative(dirname(file), dir), '--strip-components=1'], {
-        cwd: dirname(file),
-        encoding: 'utf8',
-      })
-      assert.equal(untar.status, 0, untar.stderr)
-    }
+    const install = (file, name) => untar(file, join(modules, name))
     install(main.file, '@acme/hello-zig')
     install(wasmPacks['wasm32-wasi'].file, '@acme/hello-zig-wasm32-wasi')
     install(wasmPacks['wasm32-wasi-threads'].file, '@acme/hello-zig-wasm32-wasi-threads')
@@ -614,6 +661,45 @@ process.exit(1)
     cpSync(join(here, 'types', 'wasm-usage.ts'), join(consumer, 'wasm-usage.ts'))
     const diagnostics = await typecheckBrowserApp(join(consumer, 'wasm-usage.ts'))
     if (diagnostics !== null) assert.deepEqual(diagnostics, [])
+
+    // Every export of every package, under each resolution mode, from an ES
+    // module app and a CommonJS one, laid out by npm and by pnpm (1.17).
+    const packages = {
+      '@acme/hello-zig': main.file,
+      '@acme/hello-zig-wasm32-wasi': wasmPacks['wasm32-wasi'].file,
+      '@acme/hello-zig-wasm32-wasi-threads': wasmPacks['wasm32-wasi-threads'].file,
+      ...Object.fromEntries(emnapi.map((dir) => [relative(join(repo, 'node_modules'), dir).replaceAll('\\', '/'), dir])),
+    }
+    const matrix = await typecheckMatrix(join(tmp, 'type-matrix'), packages, '@acme/hello-zig')
+    if (matrix !== null) {
+      for (const [mode, found] of Object.entries(matrix)) assert.deepEqual(found, [], mode)
+    }
+    // And what arethetypeswrong makes of the packages, where it is installed
+    // (npm install at the repository root). Not problems here: named imports
+    // of a CommonJS module from an ES module (TypeScript allows them, Node.js
+    // cannot see the names of an addon's exports: import the default export),
+    // require() of the browser modules (ES modules; import() them), and the
+    // main package's browser entry (an ES module with a default export)
+    // standing for index.js with a bundler's resolution, which has no
+    // "browser" condition: bundlers for the web load browser.mjs.
+    const attw = (() => {
+      try {
+        return createRequire(join(repo, 'package.json')).resolve('@arethetypeswrong/cli/package.json')
+      } catch {
+        return null
+      }
+    })()
+    if (attw) {
+      const bin = join(dirname(attw), JSON.parse(readFileSync(attw, 'utf8')).bin.attw)
+      for (const file of Object.values(packages).filter((source) => source.endsWith('.tgz'))) {
+        const run = spawnSync(
+          process.execPath,
+          [bin, '--format', 'ascii', '--no-emoji', '--no-color', '--profile', 'node16', '--ignore-rules', 'named-exports', 'cjs-resolves-to-esm', 'false-export-default', '--', file],
+          { encoding: 'utf8', timeout: 120_000 },
+        )
+        assert.equal(run.status, 0, `${run.stdout}${run.stderr}`)
+      }
+    }
 
     const use = (code) => {
       const run = spawnSync(process.execPath, ['-e', code], { cwd: consumer, encoding: 'utf8', timeout: 60_000 })

@@ -57,7 +57,7 @@ above it in this tree (see "Layers" in ARCHITECTURE.md).
 | `zig build test-napi-rs-compat` | napi-rs's example test suites against `examples/napi-rs-compat` (Node.js >= 22.6, skipped before); see its README for the results and how to update `harness/manifest.mjs` |
 | `zig build test-electron` | `examples/electron`, built with each host binding, inside a real Electron; needs `npm install --no-save electron`, and a display on Linux (`xvfb-run -a zig build test-electron`); skipped without Electron unless `NAPI_ZIG_REQUIRE_RUNTIME` is set |
 | `zig build test-node test-node-dynamic -Doptimize=safe` (also `fast`, `small`) | release-mode runs; do this for anything touching memory or threads |
-| `cd cli && npm test` | the CLI: scaffolding, building, cross-compiling, packaging, publish dry-run |
+| `cd cli && npm test` | the CLI: scaffolding, building, cross-compiling, packaging, publish dry-run, and the packages' declarations under every TypeScript module resolution (`cli/test/type-matrix.mjs`; arethetypeswrong too, from the root `npm install`) |
 | `zig build example example-dynamic -Dtarget=<triple> -Doptimize=small` | cross-compilation; CI does this for every target the CLI offers |
 | `zig build bench` | benchmarks (`cd bench/rs && cargo build --release` first to include napi-rs); `zig build bench-bun` runs them under Bun; `zig build bench-handles` measures the peak memory of converting large arrays |
 | `zig fmt --check build.zig build src examples tests bench cli/template` | formatting, as CI checks it |
@@ -200,7 +200,7 @@ Add a `CHANGELOG.md` entry under the next version.
    `zig fetch ...#vX.Y.Z` lines of the two `website/**/getting-started.md`
    pages, and move the `CHANGELOG.md` entries under the new version; merge
    that to `main`.
-2. Actions → **Release** → *Run workflow*, with the tag (e.g. `v1.16.0`). It
+2. Actions → **Release** → *Run workflow*, with the tag (e.g. `v1.17.0`). It
    runs the tests, checks the versions match, creates and pushes the tag, and
    publishes `@hunghg255/napi-zig-cli` through npm Trusted Publishing (no
    token: the package's npm settings trust `release.yml` of this repository).

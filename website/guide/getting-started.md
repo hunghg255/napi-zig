@@ -30,13 +30,15 @@ every target.
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon
 cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.16.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.17.0
 npm install
 ```
 
 `zig fetch` adds the napi-zig Zig package to `build.zig.zon` (only Zig
-knows its hash, so the CLI leaves that step to you). The project looks like
-this:
+knows its hash, so the CLI leaves that step to you). `npx napi-zig doctor`
+then checks the setup - the Zig version against the one the package needs,
+the dependency, the `napi` section of `package.json` - and says how to fix
+what it finds. The project looks like this:
 
 ```
 my-addon/
@@ -194,7 +196,7 @@ and 24, and publishes when you push a `v*` tag (it needs an npm automation token
 in the `NPM_TOKEN` repository secret, and publishes with `--provenance`).
 
 ```sh
-npm version patch
+npm version patch          # its "version" script, napi-zig version, keeps npm/ in step
 git push --follow-tags
 ```
 
@@ -204,7 +206,7 @@ The CLI only drives `zig build`. To add an addon to an existing Zig
 project, fetch the package and call `addAddon` from `build.zig`:
 
 ```sh
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.16.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.17.0
 ```
 
 ```zig

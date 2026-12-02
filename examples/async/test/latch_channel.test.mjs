@@ -63,16 +63,30 @@ describe('napi.Latch', () => {
   test('outlives the object while tasks wait, and is freed after', async () => {
     // (The first tasks make this env's pool of wakers, which it keeps.)
     await new addon.Gate().waitBlocking(0).catch(() => {})
-    const before = await quiet()
     // (In a function of its own, so that nothing keeps the gate.)
-    const waits = (() => {
-      const gate = new addon.Gate()
-      const waits = [gate.wait(), gate.wait(), gate.waitBlocking(5_000)]
-      gate.openFromThread(1)
-      return waits
-    })()
-    assert.deepEqual(await Promise.all(waits), [1, 1, 1])
-    await assertReleased(before)
+    const round = async () => {
+      const waits = (() => {
+        const gate = new addon.Gate()
+        const waits = [gate.wait(), gate.wait(), gate.waitBlocking(5_000)]
+        gate.openFromThread(1)
+        return waits
+      })()
+      assert.deepEqual(await Promise.all(waits), [1, 1, 1])
+    }
+    if (!wasm) {
+      const before = await quiet()
+      await round()
+      return void await assertReleased(before)
+    }
+    // Threaded wasm allocates its pool's workers and the stacks of detached
+    // threads, reaped lazily, from the same allocator, so the count moves
+    // with them by a few blocks: there ten rounds may leave at most that
+    // much (a gate or task kept per round would leave ten or more).
+    await round()
+    const before = await quiet()
+    for (let i = 0; i < 10; i++) await round()
+    const after = await quiet()
+    assert.ok(after - before < 5, `live allocations after ten rounds: ${after}, before: ${before}`)
   })
 })
 

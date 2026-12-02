@@ -9,6 +9,7 @@
     "gen": "python3 tools/gen_c_wrappers.py"
   },
   "devDependencies": {
+    "@arethetypeswrong/cli": "0.18.5",
     "@emnapi/core": "^1.4.0",
     "@emnapi/runtime": "^1.4.0",
     "@emnapi/wasi-threads": "^1.0.0",

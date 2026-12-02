@@ -10,6 +10,9 @@ napi-zig artifacts [--out-dir <dir>] [--clean]  create npm/<target>/ packages
 napi-zig publish [--dry-run]              npm publish the platform packages, then the main one
                                           (skips what is already on the registry: run it again
                                           after a partial failure)
+napi-zig version [<newversion> | patch | minor | major | prerelease ...]
+                                          one version for the main and the npm/<target>/ packages
+napi-zig doctor [--json]                  check Zig, Node.js, the project and its packages
 napi-zig targets                          list supported targets
 ```
 
@@ -91,12 +94,92 @@ URLs. From 1.16 these come with TypeScript declarations: `<name>.<target>.d.mts`
 (the addon's own, which `build` copies from the wasm build and `artifacts`
 puts in the package) and one `.d.mts` per browser module - `load(options:
 LoadOptions): Promise<Addon>`, the URL string of `./wasm`, and the browser
-entry's default export (with a bundler's module resolution). And since an
+entry's default export (with a bundler's module resolution). From 1.17
+every condition of every export has its declarations, for TypeScript's
+`node16`, `nodenext` and `bundler` resolution, ES modules and CommonJS:
+the wasm package's CommonJS loader gets `<name>.<target>.d.cts` (the
+addon's declarations again), and the main package's `browser.mjs` gets
+`browser.d.mts` (its default export and `load()`, and `index.js`'s
+exports), which `new` writes and `artifacts` adds to older projects. And since an
 app installed with pnpm cannot import the wasm package (a dependency of the
 main package, not its own), `artifacts` (1.16) writes re-exports of them into
 the main package - `wasm/<target>/`, exported as `<package>/<target>`,
 `<package>/<target>/load`, `/wasm` and `/worker` - adding the subpaths to
 its `exports` map where missing and `wasm` to `files`. See "Bundlers" in
 docs/API.md.
+
+## Checking the setup
+
+`napi-zig doctor` (1.17) prints a checklist of what building and publishing
+need, with `✓` (fine), `!` (a warning), `✗` (an error) and `i` (a note),
+and a hint under each problem:
+
+- Zig on `PATH` (or `NAPI_ZIG_ZIG`) and its version against the
+  `minimum_zig_version` of the napi package the project depends on - found
+  at its `.path`, in the project's `zig-pkg/` or in Zig's global cache -
+  or else the one this CLI's release needs (0.17.x: every 0.x minor
+  release of Zig breaks the build API); Node.js (18.17 or later); npm;
+- `package.json`: `name`, a valid `version`, the `napi` section, the addon
+  name (does `build.zig` give it to `addAddon`?), known and unique
+  `napi.targets`, `main`;
+- `build.zig`, and the `napi` dependency in `build.zig.zon` (a `.url`
+  needs its `.hash`; a `.path` must lead to the package); a warning when
+  the napi Zig package and the CLI come from different releases;
+- `npm/<target>/` and `optionalDependencies`: names, versions equal to the
+  main package's (else: `napi-zig version`), packages of targets no longer
+  listed, targets not packaged yet;
+- per target: the Android NDK for `android-arm64`, a note on the macOS SDK
+  when `darwin-*` targets are cross-compiled, and the emnapi packages the
+  wasm targets need to run locally.
+
+It exits with code 1 if there is an error (warnings do not count), so CI
+can run it before a release. `--json` prints the report as
+`{ ok, errors, warnings, dir, checks: [{ section, status, message, hint? }] }`
+with `status` one of `ok`, `warning`, `error`, `info`. Outside a project only
+the toolchain is checked.
+
+## Versions and releases
+
+The main package and every `npm/<target>/` package must carry the same
+version, and `optionalDependencies` must pin the platform packages to it -
+`publish` refuses to start otherwise. `napi-zig version` (1.17) keeps them
+together. It edits only the version strings, so the files keep their
+indentation and layout.
+
+- `napi-zig version` (no argument) syncs: it takes the version in
+  `package.json` and writes it into each `npm/<target>/package.json` and the
+  `optionalDependencies` pins.
+- `napi-zig version <newversion>` or `major`, `minor`, `patch`, `premajor`,
+  `preminor`, `prepatch`, `prerelease` (with `--preid <id>`, as
+  `npm version` takes them) bumps all of them, and `package-lock.json`'s own
+  version. It does not commit or tag. It refuses when the packages are not
+  in sync to begin with (run it without an argument first) or the git
+  working tree has uncommitted changes to tracked files; `--force` skips
+  both checks.
+- `--dry-run` shows what would change.
+
+The recommended flow goes through `npm version`, which checks the working
+tree, bumps `package.json`, runs the `version` script, then commits and
+tags - the way napi-rs projects use `napi version`. Projects made with
+`napi-zig new` (1.17) have the script:
+
+```json
+"scripts": {
+  "version": "napi-zig version"
+}
+```
+
+```sh
+npm version patch            # or minor, major, prerelease --preid beta, 1.4.0
+git push --follow-tags       # the generated CI workflow publishes v* tags
+```
+
+npm adds `package.json` (and `package-lock.json`) to the release commit
+itself. If you commit `npm/` (new projects ignore it: CI recreates it with
+`napi-zig artifacts`), stage it too: `"version": "napi-zig version && git
+add npm"`. As the `version` script, `napi-zig version` only syncs - given a
+version there it stops, since `npm version` has decided it already. With
+pnpm or yarn, which do not run a `version` script the same way, bump with
+`napi-zig version patch` and commit and tag yourself.
 
 The `zig` executable is taken from `PATH` (override with `NAPI_ZIG_ZIG`).

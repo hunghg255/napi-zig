@@ -5,6 +5,8 @@ import { build } from '../lib/build.mjs'
 import { artifacts } from '../lib/artifacts.mjs'
 import { newProject } from '../lib/new.mjs'
 import { publish } from '../lib/publish.mjs'
+import { version } from '../lib/version.mjs'
+import { doctor } from '../lib/doctor.mjs'
 import { TARGETS, hostTargetId } from '../lib/targets.mjs'
 
 const HELP = `napi-zig - build Node.js addons written in Zig
@@ -46,6 +48,25 @@ Usage:
       registry ("npm view") is skipped, so a publish that stopped halfway
       can be run again. --dry-run uploads nothing.
 
+  napi-zig version [<newversion> | major | minor | patch | premajor | preminor | prepatch | prerelease]
+                   [--preid <id>] [--dry-run] [--force]
+      Give the main package and every npm/<target>/ package one version, and
+      pin it in "optionalDependencies". Without an argument it syncs them to
+      the version in package.json: use it as the "version" script, so that
+      "npm version <type>" keeps the packages in step. With an argument it
+      bumps them all itself (no commit or tag), refusing if they are out of
+      sync or the git working tree has uncommitted changes (--force).
+        --preid <id>    prerelease identifier (prerelease 1.2.3 --preid beta: 1.2.4-beta.0)
+        --dry-run       show what would change, write nothing
+
+  napi-zig doctor [--json]
+      Check what building and publishing need: Zig (the version the napi
+      package asks for), Node.js and npm, the "napi" section of package.json,
+      build.zig and the napi dependency in build.zig.zon, the npm/<target>/
+      packages and their versions, and what the targets need (the Android
+      NDK, emnapi for wasm). Exits with code 1 if anything is wrong.
+        --json          the report as JSON
+
   napi-zig targets
       List the supported targets.
 `
@@ -66,6 +87,9 @@ function main() {
       glibc: { type: 'string' },
       'dynamic-host': { type: 'boolean' },
       'dry-run': { type: 'boolean' },
+      preid: { type: 'string' },
+      force: { type: 'boolean' },
+      json: { type: 'boolean' },
       tag: { type: 'string' },
       otp: { type: 'string' },
       access: { type: 'string' },
@@ -120,6 +144,13 @@ function main() {
         access: values.access,
         provenance: values.provenance,
       })
+      break
+    case 'version':
+      if (rest.length > 1) throw new Error('usage: napi-zig version [<newversion> | major | minor | patch | ...]')
+      version({ cwd: values.cwd, release: rest[0], preid: values.preid, dryRun: values['dry-run'], force: values.force })
+      break
+    case 'doctor':
+      doctor({ cwd: values.cwd, json: values.json })
       break
     case 'targets':
       for (const target of TARGETS) {

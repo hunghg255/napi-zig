@@ -63,6 +63,17 @@ export function addonTypesName(addonName, target) {
   return `${addonName}.${target.id}.d.mts`
 }
 
+/**
+ * `<name>.<target>.d.cts`: the same declarations again, as those of the
+ * CommonJS loader `<name>.<target>.cjs` (what the package's "node" and
+ * "default" conditions load): its `module.exports` is the addon's exports.
+ * TypeScript reads them for '<package>' with Node.js's module resolution
+ * ("moduleResolution": "node16" / "nodenext"). Copied like the `.d.mts`. (1.17)
+ */
+export function addonCjsTypesName(addonName, target) {
+  return `${addonName}.${target.id}.d.cts`
+}
+
 /** `x.mjs` -> `x.d.mts`, `x.wasm` -> `x.wasm.d.mts`: the declarations of a file. */
 export function typesName(file) {
   return file.endsWith('.mjs') ? `${file.slice(0, -'.mjs'.length)}.d.mts` : `${file}.d.mts`
@@ -98,27 +109,32 @@ export function wasmLoaderFiles(project, target) {
 
 /** The `package.json` fields that point at a wasm target's loaders. */
 export function wasmPackageEntries(addonName, target) {
-  const node = `./${loaderName(addonName, target)}`
-  const browser = `./${browserLoaderName(addonName, target)}`
+  const node = { types: `./${addonCjsTypesName(addonName, target)}`, default: `./${loaderName(addonName, target)}` }
+  const entry = browserLoaderName(addonName, target)
+  const browser = { types: `./${typesName(entry)}`, default: `./${entry}` }
   const typed = (file) => ({ types: `./${typesName(file)}`, default: `./${file}` })
   return {
     main: loaderName(addonName, target),
-    browser: browserLoaderName(addonName, target),
+    // (TypeScript without "exports": "moduleResolution": "node10".)
+    types: addonCjsTypesName(addonName, target),
+    browser: entry,
     // Node.js, Bun and Deno match "node": the CommonJS loader (node:wasi,
     // worker_threads). Browsers and bundlers for the web match "browser"
     // (or "import"): the ES module that fetches the .wasm.
+    //
+    // Each branch with its own declarations (1.17): TypeScript matches
+    // "node" with Node.js's resolution ("node16" / "nodenext": the addon,
+    // as the loader's module.exports, for import and require alike),
+    // "import" with a bundler's (the browser entry: default and load()),
+    // and "default" for a require() with a bundler's.
     //
     // For bundlers that leave `new URL('./x', import.meta.url)` and
     // `new Worker(new URL(...))` as they are (esbuild; Rollup without
     // plugins): "./load" is load() without an instance on import, "./wasm"
     // the module (for an asset loader), "./worker" what each thread runs (a
     // second entry point to bundle); load({ wasm, worker }) takes the URLs
-    // the bundler gives them. (1.15) Each with its declarations. (1.16)
-    //
-    // (TypeScript finds the declarations of "." next to the module it
-    // resolves to: <entry>.d.mts for "import", that is with a bundler's
-    // resolution. Node.js loads the main package, whose index.d.ts
-    // describes the addon.)
+    // the bundler gives them. (1.15) Each with its declarations (1.16): ES
+    // modules, for every condition.
     exports: {
       '.': { node, browser, import: browser, default: node },
       './load': typed(browserLoadName(addonName, target)),

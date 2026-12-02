@@ -648,7 +648,8 @@ examples/
 tests/
   run.mjs                    Node.js test runner used by `zig build test-node`
   runtime.mjs                the same suites under Bun / Deno (`zig build test-bun`, `test-deno`)
-  typecheck.mjs              compiles an example's types/usage.ts against its generated index.d.ts
+  typecheck.mjs              compiles an example's types/usage.ts against its generated index.d.ts, and
+                             installed packages under each TypeScript module resolution (RESOLUTION_MODES)
   electron.mjs               runs examples/electron/app in a real Electron
   browser/                   Playwright harness: both wasm examples in headless Chromium, Firefox, WebKit,
                              by hand and through the CLI's generated browser entries
@@ -681,4 +682,4 @@ Where do tests live?
 | Electron | `examples/electron/app/`, `tests/electron.mjs` (every host binding) | `zig build test-electron` (needs electron) |
 | Typegen for another target | `tests/typegen_target/` | `zig build test-unit` |
 | Windows builds import nothing from `node.exe` | `tests/pe_imports/` (cross-compiled, inspected, not run) | `zig build test-unit` |
-| CLI, including a wasm package built, packed, installed and loaded through `index.js` | `cli/test/` | `cd cli && npm test` (the wasm package test needs emnapi: `npm install` at the root) |
+| CLI, including a wasm package built, packed, installed and loaded through `index.js`, and the packages' declarations in the type matrix (`type-matrix.mjs`: npm and pnpm layouts × node16, nodenext, bundler × ES module and CommonJS apps) | `cli/test/` | `cd cli && npm test` (the wasm package test needs emnapi: `npm install` at the root) |

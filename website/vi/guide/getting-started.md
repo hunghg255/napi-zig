@@ -30,12 +30,15 @@ target.
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon
 cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.16.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.17.0
 npm install
 ```
 
 `zig fetch` thêm package napi-zig vào `build.zig.zon` (chỉ Zig biết hash
-của nó, nên CLI để bước này cho bạn). Project trông như sau:
+của nó, nên CLI để bước này cho bạn). Sau đó `npx napi-zig doctor` kiểm tra
+môi trường - phiên bản Zig so với bản package cần, phụ thuộc napi, phần
+`napi` trong `package.json` - và chỉ cách sửa những gì nó tìm thấy. Project
+trông như sau:
 
 ```
 my-addon/
@@ -190,9 +193,18 @@ publish khi bạn push tag `v*` (cần npm automation token trong secret
 `NPM_TOKEN` của repo; publish kèm `--provenance`).
 
 ```sh
-npm version patch
+npm version patch          # script "version" của nó, napi-zig version, giữ npm/ cùng phiên bản
 git push --follow-tags
 ```
+
+`npm version` kiểm tra git sạch, tăng version trong `package.json`, chạy
+script `version` rồi commit và tạo tag. Project tạo bằng `napi-zig new` có
+sẵn `"version": "napi-zig version"`: không có tham số, lệnh này đồng bộ
+version của mọi gói `npm/<target>/` và các pin trong `optionalDependencies`
+theo `package.json` (`publish` từ chối chạy khi chúng lệch nhau). Không dùng
+`npm version` (pnpm, yarn) thì `napi-zig version patch` (hoặc `minor`,
+`major`, `prerelease --preid beta`, một version cụ thể) tự tăng tất cả, không
+commit hay tag; `--dry-run` chỉ in ra những gì sẽ đổi.
 
 ## Không dùng CLI
 
@@ -200,7 +212,7 @@ CLI chỉ điều khiển `zig build`. Để thêm addon vào một project Zig 
 fetch package rồi gọi `addAddon` trong `build.zig`:
 
 ```sh
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.16.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.17.0
 ```
 
 ```zig

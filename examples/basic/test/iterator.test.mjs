@@ -39,6 +39,30 @@ describe('Iterator', () => {
     assert.equal(it.next().done, true, 'an iterator that failed is finished')
     const { next } = addon.fibonacci(3)
     assert.throws(() => next(), { name: 'TypeError', message: /incompatible receiver/ })
+    for (const receiver of [{}, [], 1, 'x', null, it, Object.create(addon.fibonacci(3))]) {
+      assert.throws(() => next.call(receiver), { name: 'TypeError', message: /incompatible receiver/ })
+    }
+  })
+
+  test("one iterator's next steps another of the same type", () => {
+    const a = addon.fibonacci(5)
+    const b = addon.fibonacci(5)
+    assert.deepEqual(a.next(), { value: 0, done: false })
+    assert.deepEqual(a.next.call(b), { value: 0, done: false })
+    assert.deepEqual(b.next.call(a), { value: 1, done: false })
+    assert.deepEqual([...b], [1, 1, 2, 3])
+    assert.deepEqual([...a], [1, 2, 3])
+  })
+
+  test('deinit runs when the iterator is collected, even if its next lives on', async () => {
+    const before = addon.liveWordIterators()
+    const kept = (() => {
+      const nexts = []
+      for (let i = 0; i < 20; i++) nexts.push(addon.upperWords('a b c').next)
+      return nexts
+    })()
+    assert.ok(await collectUntil(() => addon.liveWordIterators() <= before))
+    for (const next of kept) assert.throws(() => next(), { name: 'TypeError', message: /incompatible receiver/ })
   })
 
   test('deinit runs when the iterator is collected', async () => {

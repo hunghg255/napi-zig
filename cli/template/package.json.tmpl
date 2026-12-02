@@ -7,9 +7,18 @@
   "browser": "browser.mjs",
   "exports": {
     ".": {
-      "types": "./index.d.ts",
-      "node": "./index.js",
-      "browser": "./browser.mjs",
+      "node": {
+        "types": "./index.d.ts",
+        "default": "./index.js"
+      },
+      "browser": {
+        "types": "./browser.d.mts",
+        "default": "./browser.mjs"
+      },
+      "types": {
+        "import": "./browser.d.mts",
+        "default": "./index.d.ts"
+      },
       "default": "./index.js"
     },
     "./package.json": "./package.json"
@@ -17,7 +26,8 @@
   "files": [
     "index.js",
     "index.d.ts",
-    "browser.mjs"
+    "browser.mjs",
+    "browser.d.mts"
   ],
   "napi": {
     "name": "{{ADDON_NAME}}",
@@ -28,11 +38,12 @@
     "build:debug": "napi-zig build --debug",
     "build:all": "napi-zig build --all",
     "artifacts": "napi-zig artifacts",
+    "version": "napi-zig version",
     "release": "napi-zig build --all && napi-zig artifacts && napi-zig publish",
     "test": "node --test"
   },
   "devDependencies": {
-    "@hunghg255/napi-zig-cli": "^1.16.0"
+    "@hunghg255/napi-zig-cli": "^1.17.0"
   },
   "license": "MIT"
 }
