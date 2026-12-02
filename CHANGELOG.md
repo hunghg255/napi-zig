@@ -5,6 +5,34 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
+## [Unreleased]
+
+### Changed
+
+- **`napi.Sink` and `napi.Duplex` move chunks several times faster.**
+  Each write, read or close step of a stream was a full round trip
+  through the thread pool, like an async iterator's step before 1.18:
+  about 30 us however little the step did, and a transform takes up to
+  three steps per chunk (the write, the read that produces the output,
+  the read that finds nothing more). The streams now run their steps the
+  way 1.18 runs an async iterator's (`step.Lane`, the same code): the pool
+  thread that ran a step posts its result and waits up to 50 us,
+  spinning, for the next, which the JS thread hands over without queueing
+  work. A sink or transform has one such lane, a concurrent duplex one
+  per side. So a loop of `await writer.write()`, `stream.pipeline` or
+  `pipeThrough` through a duplex and `for await` over its readable side
+  no longer wait for a thread to wake per chunk. New `bench` rows,
+  alternating the 1.18 and new builds in one process: RESULTS. The wait
+  is bounded as for iterators (never after an error, a `.pending` step,
+  the end of a concurrent duplex's readable side, a sink's close or an
+  abort; back-off after a wait in vain; at most two waiting pool threads
+  in the process), and an `fs.stat` loop running next to a stream kept
+  STAT. Ordering, backpressure (`high_water_mark`), half-close,
+  abort/cancel and their reasons, `napi.Poll` / `napi.Waker` parked
+  steps, errors, which side a step in flight keeps reachable, and when
+  `deinit` runs are unchanged. Natively only: WebAssembly queues every
+  step, as before.
+
 ## [1.18.0]
 
 ### Added
