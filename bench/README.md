@@ -87,14 +87,21 @@ Operations per second, higher is better: the median of 5 runs (each the median o
 | `100 x addAsyncFn(1, 2)` - the same as a napi-rs `async fn`, per task | - | - | - | 152.6k (166.1k) |
 | `8 x fibAsync(25)` - CPU-bound tasks on the pool, per task | - | 11.8k (14.3k) | 11.0k (14.2k) | 10.2k (14.1k) |
 | `callFromThread(10000, cb)` - thread-safe function calls from a native thread, per call | - | 1.7M (3.0M) | 1.8M (3.0M) | 1.3M (1.8M) |
-| `for await (range(1000))` - async iterator, each step off the JS thread, per item | 8.9M (9.8M) | 34.7k (38.1k) | - | 30.2k (33.6k) |
-| `for await (new RangeGen(1000))` - the same through an async generator class (napi-zig only), per item | - | 33.9k (37.7k) | - | - |
+| `for await (range(1000))` - async iterator, each step off the JS thread, per item | 7.2M (7.4M) | 260.6k (412.2k) | - | 28.2k (32.0k) |
+| `for await (new RangeGen(1000))` - the same through an async generator class (napi-zig only), per item | - | 239.8k (291.5k) | - | - |
 | **Iterators** | | | | |
 | `for (countTo(1000))` - sync iterator (napi.Iterator; JS: function*), per item | 75.4M (81.1M) | 4.1M (4.5M) | - | - |
 | `for (new CountGen(1000))` - the same through a sync generator class (napi-zig only), per item | - | 3.9M (4.4M) | - | - |
 
 Run-to-run noise: a run's median is typically 2% away from the merged one (the median over cells of the median deviation; 5% at the 90th percentile).
 <!-- /results:node -->
+
+The two `for await` rows were re-measured for 1.18 (napi-zig 1.18,
+napi-rs 3.16.3; same machine, five runs with `--filter 'range|RangeGen'
+--batch-ms 100 --batches 11`, load average about 1.4 from other work):
+they are not in `results/`, so `table.mjs` regenerating the tables from
+there brings back the 1.17 numbers (napi-zig 34.7k and 33.9k, napi-rs
+30.2k). See *Async iterators* below.
 
 ### Bun
 
@@ -134,14 +141,17 @@ Operations per second, higher is better: the median of 5 runs (each the median o
 | `100 x addAsyncFn(1, 2)` - the same as a napi-rs `async fn`, per task | - | - | - | 162.6k (172.8k) |
 | `8 x fibAsync(25)` - CPU-bound tasks on the pool, per task | - | 14.2k (16.2k) | 14.1k (15.6k) | 13.8k (15.4k) |
 | `callFromThread(10000, cb)` - thread-safe function calls from a native thread, per call | - | 2.5M (2.9M) | 2.9M (3.1M) | 1.8M (2.3M) |
-| `for await (range(1000))` - async iterator, each step off the JS thread, per item | 15.7M (17.0M) | 28.2k (30.2k) | - | 33.9k (39.0k) |
-| `for await (new RangeGen(1000))` - the same through an async generator class (napi-zig only), per item | - | 28.1k (30.4k) | - | - |
+| `for await (range(1000))` - async iterator, each step off the JS thread, per item | 14.5M (15.2M) | 64.4k (72.2k) | - | 31.7k (35.2k) |
+| `for await (new RangeGen(1000))` - the same through an async generator class (napi-zig only), per item | - | 63.9k (82.3k) | - | - |
 | **Iterators** | | | | |
 | `for (countTo(1000))` - sync iterator (napi.Iterator; JS: function*), per item | 309.2M (329.7M) | 3.8M (4.0M) | - | - |
 | `for (new CountGen(1000))` - the same through a sync generator class (napi-zig only), per item | - | 3.5M (4.1M) | - | - |
 
 Run-to-run noise: a run's median is typically 2% away from the merged one (the median over cells of the median deviation; 5% at the 90th percentile).
 <!-- /results:bun -->
+
+The two `for await` rows were re-measured for 1.18 under Bun 1.4.4, as
+for Node.js above (1.17: napi-zig 28.2k and 28.1k, napi-rs 33.9k).
 
 ## The workloads
 
@@ -239,10 +249,33 @@ noise line under each table). Under Node.js:
   value. This row swings most from run to run (a native thread and the JS
   thread hand off 10000 calls; the runs' medians ranged from 1.5M to 2.4M
   for napi-zig under Node.js), but the three sides move together.
-- **Async iterators** are close to napi-rs (napi-zig about 15% ahead under
-  Node.js, napi-rs about 20% ahead under Bun): one step off the JS thread
-  and one promise per item, ~30 k items/s on either. For many small items,
-  yield them in batches.
+- **Async iterators** (1.18): napi-zig about 9x napi-rs under Node.js
+  and 2x under Bun. Until 1.17 both were at ~30k items/s (napi-zig about
+  15% ahead under Node.js, napi-rs about 20% ahead under Bun), the rate of
+  one round trip through a thread pool at a time: `strace` counted about
+  3 futex calls, 2 `epoll_pwait`, an eventfd write and read per item - a
+  pool thread woken for each step and the JS thread woken for each
+  result, ~30 us on this VM, of which the step itself is nothing. napi-rs
+  takes the same two hops (tokio, then a thread-safe function), which is
+  why it was faster under Bun only: Bun's thread-safe function is cheaper
+  than its async work there (a C round-trip test: 36k against 27.5k per
+  second; under Node.js 36k against 33k). From 1.18 the pool thread that
+  ran a step posts the result through a thread-safe function and waits up
+  to 50 us, spinning, for the next step, which the JS thread hands over
+  without waking anyone (`step.Lane`, ARCHITECTURE.md item 35). Under
+  Node.js a thread-safe function delivers its posts in a loop, so the
+  next result usually arrives before the JS thread sleeps: neither thread
+  sleeps while the loop runs. Bun wakes its loop for each post, so the
+  gain is smaller there. Alternating the 1.17 and 1.18 builds in one
+  process (21 rounds of 100 ms each, medians): `range` 33.0k -> 267.5k
+  and `RangeGen` 33.3k -> 276.3k under Node.js, 26.5k -> 66.4k and
+  26.0k -> 67.2k under Bun. The wait is bounded so that it costs neither
+  CPU nor pool capacity when it does not pay: with a consumer that waits
+  for a 1 ms timer, `setImmediate` or 100 us of work per item, CPU time
+  per item did not grow; four iterators at once next to an `fs.stat` loop
+  left that loop 7.8k calls/s (1.17: 10.6k, while the iterators ran 4x
+  faster), and 8 or 16 iterators left it as much as 1.17 did. Batches of
+  items per step remain cheaper for tiny items.
 - **Generator classes** (napi-zig only). A sync generator class
   (`for (new CountGen(1000))`) and `napi.Iterator` (`countTo`) are a tie,
   about 4M items/s under Node.js 22. Until 1.17 `napi.Iterator` was about
@@ -252,19 +285,18 @@ noise line under each table). Under Node.js:
   it, as for `counter.inc()`. Each iterator's `next` now knows its own
   object and checks the tag only for any other receiver (+20% under
   Node.js, +5% under Bun, where a class checks the tag as well). An async
-  generator class and `napi.AsyncIterator` are a tie too (one step on the
-  pool and one promise per item each); on a busy VM both swung between
-  about 15k and 180k items/s from batch to batch. 1.16 made a sync
+  generator class and `napi.AsyncIterator` are a tie too (the same engine
+  and the same steps; see *Async iterators* above for 1.18). 1.16 made a sync
   generator's `next`, `return` and `throw` call `napi_get_cb_info` once
   instead of twice (+4%, median of 40 paired rounds).
 
 Under **Bun** every Node-API call is slower than under Node.js, so the
 differences between bindings shrink: napi-zig stays ahead of napi-rs on
 methods, small buffers, nested objects, async tasks in flight and
-thread-safe functions, and most other rows are close. Two rows where
-napi-zig is behind napi-rs under Bun only: the async iterator (above) and
-`utf8Length(64 KiB)`, about 15% slower than C and napi-rs. For the
-latter, napi-zig makes one more call per string than they do (the
+thread-safe functions, and most other rows are close. One row where
+napi-zig is behind napi-rs under Bun only (the async iterator was another
+until 1.18, above): `utf8Length(64 KiB)`, about 15% slower than C and
+napi-rs. For it, napi-zig makes one more call per string than they do (the
 256-byte stack-buffer attempt
 before asking for the length); it costs nothing measurable under Node.js,
 and we assume, without having profiled Bun, that Bun's implementation

@@ -52,7 +52,7 @@
 //! for items as fast as they come (a `for await` loop, a read-ahead
 //! buffer), the steps then skip the trip through the pool's queue and the
 //! results reach the JS thread before it goes back to sleep - up to about
-//! 9x the items per second under Node.js, 2.5x under Bun. The wait is
+//! 8x the items per second under Node.js, 2.5x under Bun. The wait is
 //! bounded (at most two pool threads wait at a time, a thread goes back to
 //! the pool after 128 steps, and a slow consumer turns it off), so other
 //! work on the pool keeps its turn. Natively only; on WebAssembly every
