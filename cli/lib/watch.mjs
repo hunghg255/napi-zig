@@ -37,8 +37,9 @@
 // (CI saw nothing in four minutes for an edit written the moment a failed
 // round ended). Linux (fanotify marks that persist between rounds, events
 // queued meanwhile) and Windows (directory handles kept open, each
-// re-armed as it is read) keep their watches across rounds, but the CLI
-// does not depend on that either. So, in zig mode too, it watches the
+// re-armed as it is read) keep their watches across rounds, yet CI has
+// seen Linux miss an edit written right after the first round too, so the
+// CLI depends on none of them. So, in zig mode too, it watches the
 // project's own sources and build files (`*.zig`, `*.zon`, C) with
 // `fs.watch`, and notes their mtime and size when each round starts. When
 // zig is between rounds `GRACE_MS` after the last such change or the end of
