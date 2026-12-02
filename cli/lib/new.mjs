@@ -105,5 +105,6 @@ export function newProject(options) {
   if (!options.napiPath) steps.push(`zig fetch --save=napi ${napiUrl}`)
   steps.push('npm install', 'npm run build', 'npm test')
   console.log(`\nNext steps:\n  ${steps.join('\n  ')}`)
+  console.log('\nThen "npm run dev" rebuilds and reruns the tests on every change.')
   return dir
 }

@@ -41,8 +41,11 @@ export function zigBuildArgs(target, options = {}) {
 /**
  * Runs `zig build` once per target and collects the results next to
  * package.json as `<name>.<target>.node` (plus `index.d.ts`).
+ * `quiet` leaves out the progress lines (`napi-zig build --watch` prints
+ * its own).
  */
 export function build(options) {
+  const log = options.quiet ? () => {} : console.log
   const project = loadProject(resolve(options.cwd ?? '.'))
   const outDir = resolve(project.dir, options.outDir ?? '.')
   mkdirSync(outDir, { recursive: true })
@@ -69,15 +72,19 @@ export function build(options) {
     const dest = join(outDir, binaryName(project.addonName, target))
     if (target.merge) {
       const parts = target.merge.map((id) => readFileSync(join(outDir, binaryName(project.addonName, findTarget(id)))))
-      console.log(`napi-zig: merging ${target.merge.join(' + ')} into ${target.id}`)
+      log(`napi-zig: merging ${target.merge.join(' + ')} into ${target.id}`)
       writeFileSync(dest, createUniversal(parts), { mode: 0o755 })
       built.push(dest)
       continue
     }
 
     // Each target gets its own prefix so parallel or repeated builds never
-    // pick up another target's output.
-    const prefix = mkdtempSync(join(project.dir, '.zig-cache-napi-'))
+    // pick up another target's output. `installed` maps a target to a
+    // prefix zig has built it into already (`napi-zig build --watch`, whose
+    // zig would reconfigure if another zig built the project): only the
+    // copying below is left to do.
+    const installed = options.installed?.[target.id]
+    const prefix = installed ?? mkdtempSync(join(project.dir, '.zig-cache-napi-'))
     try {
       const args = ['build', '--prefix', prefix]
       if (target.ndk) {
@@ -89,8 +96,8 @@ export function build(options) {
         args.push('--libc', libc)
       }
       args.push(...zigBuildArgs(target, options))
-      console.log(`napi-zig: building ${project.addonName} for ${target.id}`)
-      run(zigExe(), args, { cwd: project.dir })
+      log(`napi-zig: building ${project.addonName} for ${target.id}`)
+      if (!installed) run(zigExe(), args, { cwd: project.dir })
 
       const produced = `${project.addonName}.${target.ext ?? 'node'}`
       const source = join(prefix, produced)
@@ -123,9 +130,9 @@ export function build(options) {
         }
       }
     } finally {
-      rmSync(prefix, { recursive: true, force: true })
+      if (!installed) rmSync(prefix, { recursive: true, force: true })
     }
   }
-  for (const file of built) console.log(`napi-zig: wrote ${file}`)
+  for (const file of built) log(`napi-zig: wrote ${file}`)
   return built
 }

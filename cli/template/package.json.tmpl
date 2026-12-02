@@ -36,6 +36,7 @@
   "scripts": {
     "build": "napi-zig build",
     "build:debug": "napi-zig build --debug",
+    "dev": "napi-zig build --watch --debug --run \"node --test\"",
     "build:all": "napi-zig build --all",
     "artifacts": "napi-zig artifacts",
     "version": "napi-zig version",

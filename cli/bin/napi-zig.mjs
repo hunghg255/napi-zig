@@ -2,6 +2,7 @@
 import { parseArgs } from 'node:util'
 import { readFileSync } from 'node:fs'
 import { build } from '../lib/build.mjs'
+import { watch } from '../lib/watch.mjs'
 import { artifacts } from '../lib/artifacts.mjs'
 import { newProject } from '../lib/new.mjs'
 import { publish } from '../lib/publish.mjs'
@@ -16,7 +17,7 @@ Usage:
       Scaffold a new addon project in ./<name> (source, build files, loader,
       tests and GitHub Actions workflow).
 
-  napi-zig build [--target <id>]... [--all] [--debug] [--out-dir <dir>] [-- <zig build args>]
+  napi-zig build [--target <id>]... [--all] [--debug] [--out-dir <dir>] [--watch [--run <cmd>]] [-- <zig build args>]
       Run zig build and write <name>.<target>.node (+ index.d.ts) next to
       package.json. Defaults to the host platform, optimized, for the host's
       own CPU and libc (local development). With --target or --all every
@@ -32,6 +33,16 @@ Usage:
       The target darwin-universal merges darwin-x64 and darwin-arm64 into one
       file. wasm32-wasi and wasm32-wasi-threads write <name>.<target>.wasm
       plus the <name>.<target>.cjs that loads it through emnapi.
+        --watch         (experimental) keep running and rebuild on changes,
+                        through zig build --watch: it watches exactly the
+                        files the build reads. Host platform by default, or
+                        each --target (not --all or darwin-universal).
+                        Prints a line per build (ok, or failed with the
+                        first error) and keeps going after failures;
+                        Ctrl+C stops it.
+        --run <cmd>     with --watch: run a shell command after each build
+                        that changed the outputs, e.g. --run "node --test";
+                        a run still going is stopped first.
 
   napi-zig artifacts [--target <id>]... [--out-dir <dir>] [--clean]
       Create npm/<target>/ packages for the built binaries and list them as
@@ -86,6 +97,8 @@ function main() {
       portable: { type: 'boolean' },
       glibc: { type: 'string' },
       'dynamic-host': { type: 'boolean' },
+      watch: { type: 'boolean', short: 'w' },
+      run: { type: 'string' },
       'dry-run': { type: 'boolean' },
       preid: { type: 'string' },
       force: { type: 'boolean' },
@@ -119,8 +132,9 @@ function main() {
     case 'new':
       newProject({ name: rest[0], cwd: values.cwd, napiPath: values['napi-path'], napiUrl: values['napi-url'] })
       break
-    case 'build':
-      build({
+    case 'build': {
+      if (values.run !== undefined && !values.watch) throw new Error('--run needs --watch')
+      const options = {
         cwd: values.cwd,
         targets: values.target,
         all: values.all,
@@ -130,8 +144,11 @@ function main() {
         dynamicHost: values['dynamic-host'],
         outDir: values['out-dir'],
         zigArgs,
-      })
+      }
+      if (values.watch) watch({ ...options, run: values.run })
+      else build(options)
       break
+    }
     case 'artifacts':
       artifacts({ cwd: values.cwd, targets: values.target, outDir: values['out-dir'], clean: values.clean })
       break

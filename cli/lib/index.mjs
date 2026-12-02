@@ -1,5 +1,6 @@
 // Programmatic API of @hunghg255/napi-zig-cli: the functions behind each command.
 export { build, optimizeMode } from './build.mjs'
+export { watch } from './watch.mjs'
 export { artifacts, platformPackageName } from './artifacts.mjs'
 export { publish, publishPlan } from './publish.mjs'
 export { newProject, NAPI_ZIG_URL } from './new.mjs'
