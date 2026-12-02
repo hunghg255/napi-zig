@@ -103,6 +103,8 @@ Configuration lives in `package.json`:
 my-addon/                      the main package
 ├── index.js                   picks the binary: local build, then my-addon-<target>, then wasm
 ├── index.d.ts
+├── index.mjs                  import { sum } from 'my-addon': index.js's exports by name (1.18)
+├── index.d.mts
 ├── browser.mjs
 └── npm/
     ├── linux-x64-gnu/         package my-addon-linux-x64-gnu: my-addon.linux-x64-gnu.node

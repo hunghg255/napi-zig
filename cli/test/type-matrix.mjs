@@ -1,4 +1,4 @@
-// The type-checking matrix of an addon's packages (1.17): packed packages
+// The type-checking matrix of an addon's packages (1.17; node10, 1.18): packed packages
 // installed as npm lays them out (flat) and as pnpm does (isolated: an app
 // sees only its own dependencies), and the usage files in types/matrix/ -
 // an ES module app and a CommonJS one - compiled against them with each of
@@ -59,15 +59,16 @@ export function installIsolated(app, packages, top) {
 /**
  * The usage files of types/matrix/ copied into `app`, and those that apply
  * to `mode` and the layout (`flat`: whether the app can import the wasm
- * packages themselves): `*.node.ts` with Node.js's resolution, `*.bundler.ts`
- * with a bundler's, `wasm*.ts` in a flat layout, `cjs/` where CommonJS files
- * can take part.
+ * packages themselves): `*.node.ts` with Node.js's resolution (and node10's),
+ * `*.bundler.ts` with a bundler's, `wasm*.ts` in a flat layout, `cjs/` where
+ * CommonJS files can take part, `esm/` where ES modules can.
  */
 function usageFiles(app, mode, flat) {
-  const { node, cjs } = RESOLUTION_MODES[mode]
+  const { node, cjs, esm = true } = RESOLUTION_MODES[mode]
   const files = []
   for (const format of ['esm', 'cjs']) {
     if (format === 'cjs' && !cjs) continue
+    if (format === 'esm' && !esm) continue
     const dir = join(app, format)
     if (!existsSync(dir)) cpSync(join(usage, format), dir, { recursive: true })
     for (const file of readdirSync(dir).filter((f) => f.endsWith('.ts')).sort()) {

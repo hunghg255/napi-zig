@@ -370,40 +370,73 @@ URL an asset loader gives); `/worker` a module without exports. They need
 the DOM's types (`Response`, `Worker`) and `@emnapi/runtime`'s (a
 dependency of the wasm package), not Node.js's.
 
-**Every resolution mode** (1.17). Every condition of every export of the
-main package and the wasm packages has its own `types`, so TypeScript
-finds declarations with `"moduleResolution"` `"node16"`, `"nodenext"` and
-`"bundler"`, from ES modules (`"type": "module"`) and CommonJS files alike:
+**Every resolution mode** (1.17; `node10`, 1.18). Every condition of
+every export of the main package and the wasm packages has its own
+`types`, so TypeScript finds declarations with `"moduleResolution"`
+`"node16"`, `"nodenext"` and `"bundler"`, from ES modules (`"type":
+"module"`) and CommonJS files alike - and with `"node10"` (classic
+`"node"`), which reads no `exports`, through `types` and `typesVersions`:
 
-| Export | Node.js's resolution (`node16`, `nodenext`) | A bundler's resolution (`bundler`) |
-| --- | --- | --- |
-| `<package>` | `index.d.ts`: the addon (`index.js`'s `module.exports`) | `browser.d.mts`: the browser entry's default export (`Addon`) and `load()`, plus `index.js`'s exports - a bundler's resolution cannot tell a bundle for the web from one for Node.js; `index.d.ts` for a `require()` |
-| `<wasm package>` | `<name>.<target>.d.cts`: the addon, as the CommonJS loader's `module.exports` (no `load()`) | the browser entry's `.d.mts`: default export and `load()`; the `.d.cts` for a `require()` |
-| `<package>/<target>[/load\|/wasm\|/worker]`, `<wasm package>/load`, `/wasm`, `/worker` | the browser modules' `.d.mts` (ES modules: a CommonJS file reaches them with `import()`, or `import('...', { with: { 'resolution-mode': 'import' } })` for a type) | the same |
+| Export | Node.js's resolution (`node16`, `nodenext`) | A bundler's resolution (`bundler`) | `node10` |
+| --- | --- | --- | --- |
+| `<package>` | `index.d.mts` for an import: the addon's exports by name and as the default export (1.18); `index.d.ts` for a `require()` (`index.js`'s `module.exports`) | `browser.d.mts`: the browser entry's default export (`Addon`) and `load()`, plus `index.js`'s exports - a bundler's resolution cannot tell a bundle for the web from one for Node.js; `index.d.ts` for a `require()` | `index.d.ts` |
+| `<wasm package>` | `<name>.<target>.node.d.mts` for an import (by name and default, 1.18); `<name>.<target>.d.cts` for a `require()`: the addon, as the CommonJS loader's `module.exports` (no `load()`) | the browser entry's `.d.mts`: default export and `load()`; the `.d.cts` for a `require()` | the `.d.cts` |
+| `<package>/<target>[/load\|/wasm\|/worker]`, `<wasm package>/load`, `/wasm`, `/worker` | the browser modules' `.d.mts` (ES modules: a CommonJS file reaches them with `import()`, or `import('...', { with: { 'resolution-mode': 'import' } })` for a type) | the same | the same, through `typesVersions` (1.18) |
 
 `<name>.<target>.d.cts` is the addon's generated `.d.ts` again, which
 `napi-zig build` writes next to the `.d.mts` and `artifacts` copies into
-the wasm package. The main package's `"."` reads `{ "node": { "types":
-"./index.d.ts", "default": "./index.js" }, "browser": { "types":
-"./browser.d.mts", "default": "./browser.mjs" }, "types": { "import":
-"./browser.d.mts", "default": "./index.d.ts" }, "default": "./index.js" }`:
-the `"types"` branch is only read by TypeScript (no runtime or bundler
-matches it), so what loads where is unchanged. New projects get
-`browser.d.mts` from `napi-zig new`, and `artifacts` keeps it naming the
-flavour `browser.mjs` loads; for a project made before 1.17 whose `"."`
-and `browser.mjs` are still the generated ones, `artifacts` writes
-`browser.d.mts`, replaces `"."` and adds it to `files`. With
-`"moduleResolution": "bundler"` for a Node.js program, add
-`"customConditions": ["node"]` to get `index.d.ts` alone. From an ES module
-under Node.js, import the default export of `<package>` and of a wasm
-package: TypeScript accepts named imports of a CommonJS module's declared
-exports, but Node.js cannot see the names of an addon's exports (the loader
-assigns `module.exports` at run time), so they fail when the program runs.
-Tested by `cd cli && npm test`: the packed packages of a new project,
-installed as npm and pnpm lay them out, compiled with each mode from an ES
-module app and a CommonJS one (`cli/test/type-matrix.mjs`), and checked by
+the wasm package. The main package's `"."` reads `{ "node": { "import": {
+"types": "./index.d.mts", "default": "./index.mjs" }, "default": {
+"types": "./index.d.ts", "default": "./index.js" } }, "browser": {
+"types": "./browser.d.mts", "default": "./browser.mjs" }, "types": {
+"import": "./browser.d.mts", "default": "./index.d.ts" }, "default":
+"./index.js" }`: the `"types"` branch is only read by TypeScript (no
+runtime or bundler matches it). New projects get `browser.d.mts` from
+`napi-zig new`, and `artifacts` keeps it naming the flavour `browser.mjs`
+loads; for a project made before 1.17 whose `"."` and `browser.mjs` are
+still the generated ones, `artifacts` writes `browser.d.mts`, replaces
+`"."` and adds it to `files`. With `"moduleResolution": "bundler"` for a
+Node.js program, add `"customConditions": ["node"]` to get `index.d.ts`
+alone. For `node10`, `artifacts` (1.18) adds a `typesVersions["*"]` entry
+for each re-export subpath whose `exports` entry is the generated one
+(into a `typesVersions` that has no version ranges of its own; `--clean`
+removes them), and each wasm package lists its `load`, `wasm` and `worker`
+there. Tested by `cd cli && npm test`: the packed packages of a new
+project, installed as npm and pnpm lay them out, compiled with each mode
+from an ES module app and a CommonJS one (`node10`: the CommonJS app with
+`"module": "commonjs"`, the ES module app with `"module": "esnext"`;
+`cli/test/type-matrix.mjs`), and checked by
 [arethetypeswrong](https://github.com/arethetypeswrong/arethetypeswrong.github.io)
-when it is installed (a dev dependency of the repository).
+when it is installed (a dev dependency of the repository), under all of
+its resolution modes.
+
+**Named imports in Node.js** (1.18, experimental). `import { sum, Counter }
+from '<package>'` works when the program runs, in Node.js, Bun and Deno,
+as `import addon from '<package>'` and `require('<package>')` do.
+`index.js` sets `module.exports` at run time, so Node.js (which finds the
+names of a CommonJS module's exports by reading its source) sees none:
+the `"node"` branch of `"."` sends an import to `index.mjs`, which imports
+`index.js` and exports the addon as its default export and each of its
+exports by name. The names are the addon's value exports (functions,
+classes, constants, namespaces) in the declarations its build generated,
+so `napi-zig build` writes `index.mjs` next to `index.js` (unless
+`--out-dir` puts the build elsewhere) and `napi-zig artifacts` writes it
+again from the `index.d.ts` it finds (in `--out-dir`, then next to
+`package.json`); its declarations, `index.d.mts`, are a template file
+(those of `index.d.ts`, plus the default export). Each wasm package has
+the same for its CommonJS loader: `<name>.<target>.node.mjs` and
+`<name>.<target>.node.d.mts`, under the `"import"` of its `"node"`
+condition. A generated `index.mjs` starts with `// Generated by napi-zig:`;
+one without that line is the project's own and is not overwritten. New
+projects ignore `index.mjs` in git, as `index.d.ts`, upload it with the
+binaries in their workflow, and test the named imports
+(`test/esm.test.mjs`); `napi-zig publish` refuses a release whose `"."`
+export names a missing file. For a project made with 1.17 (or before,
+through the step above) whose `"."` and `index.js` are still the
+generated ones, `artifacts` writes `index.d.mts`, replaces `"."` and adds
+both files to `files`. Tested by `cd cli && npm test`: named imports of
+the packed packages, natively and through each wasm build, in Node.js,
+and in Bun and Deno when they are installed.
 
 | Bundler | Setup (tested in `tests/bundlers/`) |
 | --- | --- |

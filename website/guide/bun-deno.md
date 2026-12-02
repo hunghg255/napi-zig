@@ -15,6 +15,9 @@ const addon = require('./my-addon.linux-x64-gnu.node') // or require('my-addon')
 import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const addon = require('my-addon')
+
+// Either, a package made by napi-zig's CLI from 1.18 (index.mjs)
+import { sum } from 'my-addon'
 ```
 
 On Windows the default import binding is delay-loaded, so the addon finds

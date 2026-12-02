@@ -660,7 +660,8 @@ tests/
 bench/                       napi-zig vs C vs napi-rs vs plain JS
 cli/                         @hunghg255/napi-zig-cli: new / build / artifacts / publish (bin, lib, template, test);
                              lib/wasm.mjs generates the emnapi loaders of wasm packages (Node.js and browser),
-                             lib/wasm-memory.mjs reads a module's memory bounds, lib/browser-wasi.mjs is their WASI
+                             lib/wasm-memory.mjs reads a module's memory bounds, lib/browser-wasi.mjs is their WASI,
+                             lib/esm.mjs the ES module entries that export an addon's exports by name
 tools/gen_c_wrappers.py      regenerates the call wrappers in src/sys/sys.zig
 docs/API.md                  public API: stable vs experimental
 vendor/node-api-headers/     upstream headers + .def files (MIT)

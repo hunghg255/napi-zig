@@ -7,6 +7,7 @@
 import { binaryName } from './targets.mjs'
 import { wasmMemoryImport } from './wasm-memory.mjs'
 import { createBrowserWasi } from './browser-wasi.mjs'
+import { esmEntry, esmEntryTypes } from './esm.mjs'
 
 /** The emnapi packages a loader needs, as npm dependency ranges. */
 export const EMNAPI_DEPENDENCIES = {
@@ -27,6 +28,14 @@ export const DEFAULT_MAX_MEMORY = 2 ** 30
 /** `<name>.<target>.cjs`: the module that loads `<name>.<target>.wasm` in Node.js (and Bun, Deno). */
 export function loaderName(addonName, target) {
   return `${addonName}.${target.id}.cjs`
+}
+
+/**
+ * `<name>.<target>.node.mjs`: the ES module entry of the loader for Node.js,
+ * Bun and Deno, which exports the addon's exports by name (1.18).
+ */
+export function nodeEsmName(addonName, target) {
+  return `${addonName}.${target.id}.node.mjs`
 }
 
 /** `<name>.<target>.worker.cjs`: what each wasm thread runs in Node.js. */
@@ -81,9 +90,11 @@ export function typesName(file) {
 
 /**
  * The files that load a wasm target's binary: `{ name: contents }`. The
- * browser modules come with TypeScript declarations (1.16).
+ * browser modules come with TypeScript declarations (1.16). `names`: the
+ * addon's exports (`exportedNames` of its declarations), which the ES
+ * module entry for Node.js exports by name (1.18).
  */
-export function wasmLoaderFiles(project, target) {
+export function wasmLoaderFiles(project, target, names = []) {
   const threaded = Boolean(target.threads)
   const { addonName } = project
   const binary = binaryName(addonName, target)
@@ -92,6 +103,9 @@ export function wasmLoaderFiles(project, target) {
     [loaderName(addonName, target)]: threaded ? threadedLoader(binary, workerName(addonName, target), memory) : loader(binary),
   }
   if (threaded) files[workerName(addonName, target)] = worker()
+  const nodeEsm = nodeEsmName(addonName, target)
+  files[nodeEsm] = esmEntry(`./${loaderName(addonName, target)}`, names)
+  files[typesName(nodeEsm)] = esmEntryTypes(`./${addonTypesName(addonName, target).slice(0, -'.d.mts'.length)}.mjs`, `the declarations of ${nodeEsm}`)
   const entry = browserLoaderName(addonName, target)
   const load = browserLoadName(addonName, target)
   files[entry] = browserEntry(load, threaded)
@@ -109,24 +123,36 @@ export function wasmLoaderFiles(project, target) {
 
 /** The `package.json` fields that point at a wasm target's loaders. */
 export function wasmPackageEntries(addonName, target) {
-  const node = { types: `./${addonCjsTypesName(addonName, target)}`, default: `./${loaderName(addonName, target)}` }
+  const require = { types: `./${addonCjsTypesName(addonName, target)}`, default: `./${loaderName(addonName, target)}` }
+  const nodeEsm = nodeEsmName(addonName, target)
+  const node = { import: { types: `./${typesName(nodeEsm)}`, default: `./${nodeEsm}` }, default: require }
   const entry = browserLoaderName(addonName, target)
   const browser = { types: `./${typesName(entry)}`, default: `./${entry}` }
   const typed = (file) => ({ types: `./${typesName(file)}`, default: `./${file}` })
+  const subpaths = {
+    './load': browserLoadName(addonName, target),
+    './wasm': binaryName(addonName, target),
+    ...(target.threads ? { './worker': browserWorkerName(addonName, target) } : {}),
+  }
   return {
     main: loaderName(addonName, target),
-    // (TypeScript without "exports": "moduleResolution": "node10".)
+    // (TypeScript without "exports": "moduleResolution": "node10", which
+    // finds the subpaths' declarations through "typesVersions", 1.18.)
     types: addonCjsTypesName(addonName, target),
+    typesVersions: { '*': Object.fromEntries(Object.entries(subpaths).map(([key, file]) => [key.slice(2), [`./${typesName(file)}`]])) },
     browser: entry,
     // Node.js, Bun and Deno match "node": the CommonJS loader (node:wasi,
-    // worker_threads). Browsers and bundlers for the web match "browser"
-    // (or "import"): the ES module that fetches the .wasm.
+    // worker_threads) - for an import, through an ES module entry that
+    // exports the addon's exports by name as well (1.18). Browsers and
+    // bundlers for the web match "browser" (or "import"): the ES module
+    // that fetches the .wasm.
     //
     // Each branch with its own declarations (1.17): TypeScript matches
     // "node" with Node.js's resolution ("node16" / "nodenext": the addon,
-    // as the loader's module.exports, for import and require alike),
-    // "import" with a bundler's (the browser entry: default and load()),
-    // and "default" for a require() with a bundler's.
+    // as the loader's module.exports for a require, by name and as the
+    // default export for an import), "import" with a bundler's (the browser
+    // entry: default and load()), and "default" for a require() with a
+    // bundler's.
     //
     // For bundlers that leave `new URL('./x', import.meta.url)` and
     // `new Worker(new URL(...))` as they are (esbuild; Rollup without
@@ -136,10 +162,8 @@ export function wasmPackageEntries(addonName, target) {
     // the bundler gives them. (1.15) Each with its declarations (1.16): ES
     // modules, for every condition.
     exports: {
-      '.': { node, browser, import: browser, default: node },
-      './load': typed(browserLoadName(addonName, target)),
-      './wasm': typed(binaryName(addonName, target)),
-      ...(target.threads ? { './worker': typed(browserWorkerName(addonName, target)) } : {}),
+      '.': { node, browser, import: browser, default: require },
+      ...Object.fromEntries(Object.entries(subpaths).map(([key, file]) => [key, typed(file)])),
       './package.json': './package.json',
       './*': './*',
     },
@@ -579,4 +603,13 @@ export function mainWasmExports(target) {
     [`./${target.id}/wasm`]: entry('wasm'),
     ...(target.threads ? { [`./${target.id}/worker`]: entry('worker') } : {}),
   }
+}
+
+/**
+ * The main package's `typesVersions["*"]` entries for the re-exports of a
+ * wasm target: what TypeScript reads for those subpaths with
+ * "moduleResolution": "node10", which knows no `exports`. (1.18)
+ */
+export function mainWasmTypesVersions(target) {
+  return Object.fromEntries(Object.entries(mainWasmExports(target)).map(([key, entry]) => [key.slice(2), [entry.types]]))
 }

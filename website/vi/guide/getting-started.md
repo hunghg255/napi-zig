@@ -46,8 +46,9 @@ my-addon/
 ├── build.zig              napi.addAddon(...)
 ├── build.zig.zon          phụ thuộc napi
 ├── index.js               loader: chọn binary theo nền tảng
+├── index.d.mts            kiểu của index.mjs, điểm vào ES module do lệnh build ghi
 ├── browser.mjs            điểm vào cho trình duyệt và bundler (WebAssembly)
-├── test/index.test.js     test với node:test
+├── test/                  test với node:test (require và import)
 ├── package.json           "napi": { "name", "targets" }, các script
 └── .github/workflows/ci.yml   build mọi target, test trên từng OS, publish khi có tag
 ```
@@ -106,14 +107,23 @@ npm run build          # napi-zig build: tối ưu, cho máy hiện tại
 npm run build:debug    # napi-zig build --debug: có kiểm tra an toàn và debug info
 ```
 
-Lệnh này ghi `my-addon.<target>.node` (ví dụ `my-addon.linux-x64-gnu.node`)
-và `index.d.ts` cạnh `package.json`. `index.js` nạp binary của nền tảng hiện
-tại:
+Lệnh này ghi `my-addon.<target>.node` (ví dụ `my-addon.linux-x64-gnu.node`),
+`index.d.ts` và `index.mjs` cạnh `package.json`. `index.js` nạp binary của
+nền tảng hiện tại:
 
 ```js
 const addon = require('my-addon') // hoặc require('.') trong chính project
 addon.sum(2, 3)            // 5
 await addon.fib(30)        // 832040
+```
+
+Từ một ES module, import theo tên, hoặc lấy cả addon qua default export -
+`index.mjs` export lại từng export của `index.js` theo tên:
+
+```js
+import addon, { sum, fib } from 'my-addon'
+sum(2, 3)                  // 5
+await fib(30)              // 832040
 ```
 
 và `index.d.ts` mô tả nó:
@@ -179,9 +189,9 @@ file cho cả hai kiến trúc Mac) và hai target WebAssembly `wasm32-wasi`,
 ## 6. Publish kèm gói binary cho từng nền tảng
 
 Bố cục giống các addon prebuilt phổ biến: gói chính chứa `index.js`,
-`index.d.ts` và `browser.mjs`; mỗi nền tảng là một gói nhỏ
-`<name>-<target>` trong `optionalDependencies`, nên npm chỉ cài đúng gói
-khớp với máy người dùng.
+`index.mjs`, các file khai báo kiểu và `browser.mjs`; mỗi nền tảng là một
+gói nhỏ `<name>-<target>` trong `optionalDependencies`, nên npm chỉ cài
+đúng gói khớp với máy người dùng.
 
 ```sh
 npx napi-zig artifacts          # npm/<target>/package.json (os, cpu, libc) + optionalDependencies

@@ -5,6 +5,7 @@ import { DEFAULT_GLIBC, androidLibcFile, androidNdk, binaryName, findTarget, hos
 import { createUniversal } from './macho.mjs'
 import { run, zigExe } from './exec.mjs'
 import { addonCjsTypesName, addonTypesName, wasmLoaderFiles } from './wasm.mjs'
+import { exportedNames, writeMainEsm } from './esm.mjs'
 
 const OPTIMIZE_MODES = { debug: 'debug', safe: 'safe', fast: 'fast', small: 'small' }
 // Spellings used by Zig before 0.17.
@@ -40,7 +41,8 @@ export function zigBuildArgs(target, options = {}) {
 
 /**
  * Runs `zig build` once per target and collects the results next to
- * package.json as `<name>.<target>.node` (plus `index.d.ts`).
+ * package.json as `<name>.<target>.node` (plus `index.d.ts`, and the
+ * `index.mjs` that exports its names, 1.18).
  * `quiet` leaves out the progress lines (`napi-zig build --watch` prints
  * its own).
  */
@@ -109,15 +111,23 @@ export function build(options) {
       }
       copyFileSync(source, dest)
       built.push(dest)
+      const dts = join(prefix, project.dts)
+      // The addon's exports, which the ES module entries export by name (1.18).
+      const names = existsSync(dts) ? exportedNames(readFileSync(dts, 'utf8')) : []
       // A wasm build comes with the JavaScript that loads it.
       if (target.wasm) {
-        for (const [name, text] of Object.entries(wasmLoaderFiles(project, target))) {
+        for (const [name, text] of Object.entries(wasmLoaderFiles(project, target, names))) {
           writeFileSync(join(outDir, name), text)
           built.push(join(outDir, name))
         }
       }
+      // And the main package's ES module entry, next to index.js (unless
+      // the build goes elsewhere: then `napi-zig artifacts` writes it).
+      if (outDir === project.dir) {
+        const esm = writeMainEsm(project, dts)
+        if (esm && !built.includes(esm)) built.push(esm)
+      }
 
-      const dts = join(prefix, project.dts)
       if (existsSync(dts)) {
         copyFileSync(dts, join(outDir, project.dts))
         // The declarations of this very build, for the wasm package: those

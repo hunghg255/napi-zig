@@ -1,5 +1,6 @@
-// A CommonJS app: Node.js's module resolution, and a bundler's with
-// "module": "preserve" (import x = require()).
+// A CommonJS app: Node.js's module resolution, a bundler's with "module":
+// "preserve" (import x = require()), and node10 with "module": "commonjs"
+// (1.18; the subpaths through "typesVersions").
 import addon = require('@acme/hello-zig')
 
 export const sum: number = addon.sum(2, 3)

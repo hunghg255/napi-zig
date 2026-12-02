@@ -58,8 +58,11 @@ export async function typecheckBrowserApp(usageFile) {
 // "require" by the format of the importing file) and a bundler's ("import",
 // or "require" for `import x = require()` with "module": "preserve").
 // `cjs`: whether CommonJS files take part (`import x = require()` is an
-// error under "module": "esnext"); `node`: whether the "node" condition
-// applies.
+// error under "module": "esnext"); `esm`: whether ES module files do
+// (`import.meta` is an error under "module": "commonjs"; default true);
+// `node`: whether the "node" condition applies - or, under node10, which
+// reads no "exports", whether a package's "." is what Node.js loads
+// (its "types"; the subpaths through "typesVersions", 1.18).
 //
 // The declarations of the installed packages are type-checked too (no
 // skipLibCheck), with the DOM's types (the browser modules' need them, as
@@ -68,6 +71,11 @@ export async function typecheckBrowserApp(usageFile) {
 // the same.
 const lib = ['lib.es2022.d.ts', 'lib.dom.d.ts']
 export const RESOLUTION_MODES = {
+  // "moduleResolution": "node" (node10), as older projects have it: a
+  // CommonJS Node.js project, and a bundler's of before "bundler" (ES
+  // modules), both with esModuleInterop. (1.18)
+  node10: { cjs: true, esm: false, node: true, options: (ts) => ({ module: ts.ModuleKind.CommonJS, moduleResolution: ts.ModuleResolutionKind.Node10, esModuleInterop: true, lib, types: ['node'] }) },
+  'node10-esnext': { cjs: false, node: true, options: (ts) => ({ module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Node10, esModuleInterop: true, lib, types: [] }) },
   node16: { cjs: true, node: true, options: (ts) => ({ module: ts.ModuleKind.Node16, moduleResolution: ts.ModuleResolutionKind.Node16, lib: ['lib.es2022.d.ts'], types: ['node'], skipLibCheck: true }) },
   nodenext: { cjs: true, node: true, options: (ts) => ({ module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, lib, types: ['node'] }) },
   bundler: { cjs: false, node: false, options: (ts) => ({ module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, lib, types: [] }) },

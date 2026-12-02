@@ -1,6 +1,7 @@
-// An ES module app ("type": "module"), every resolution mode, every
-// node_modules layout: the main package and its re-exports of the wasm
-// packages (1.16), which an app can import whatever its package manager.
+// An ES module app ("type": "module"), every resolution mode (node10 with
+// "module": "esnext"), every node_modules layout: the main package and its
+// re-exports of the wasm packages (1.16), which an app can import whatever
+// its package manager.
 import addon from '@acme/hello-zig'
 import single, { load as loadSingle, type Addon, type LoadOptions } from '@acme/hello-zig/wasm32-wasi'
 import { load } from '@acme/hello-zig/wasm32-wasi-threads/load'
