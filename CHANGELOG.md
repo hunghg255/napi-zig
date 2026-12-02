@@ -54,6 +54,34 @@ what the version number covers.
   is the exit code and the `--json` report's fields; which checks run and
   their wording may still change in a minor release. See docs/API.md.
 
+### Fixed
+
+- **A worker reading ahead from an async iterator never finished
+  exiting.** When a worker's env was torn down (`process.exit()` in the
+  worker, or `worker.terminate()`) while a `napi.AsyncIterator` with
+  `read_ahead` was filling its buffer, the result of each step could no
+  longer be kept (the env runs no JS any more), was dropped, and the next
+  step was queued: Node.js and Bun wait in their teardown for work on the
+  thread pool to finish, so for a long or endless producer the worker's
+  thread spun there and never exited (Deno was not affected). Present
+  since read-ahead came in (1.3). A read-ahead result that cannot be kept
+  now ends the iteration; outside a teardown (out of memory), the `next()`
+  after the items kept before it rejects with the error rather than the
+  item being skipped silently. Tested in
+  `examples/async/test/env_lifetime.test.mjs`, which hangs before the fix.
+
+- **Under Bun, terminating a worker could skip an async iterator's
+  `deinit`** (1.18). A pool thread that serves an iterator's next step
+  (the 1.18 lane) posts each result through a thread-safe function; when
+  Bun tears a worker down it drops the calls still queued, and the step
+  whose result was dropped held the iterator for good: its `deinit` never
+  ran, and its memory stayed (about one iterator in four, for a worker
+  terminated while it read one as fast as it came). The work's
+  completion, which every host runs, now delivers a result still on its
+  way itself; the post's dispatch, if it ever comes, only frees the pool
+  job (a dispatch Bun drops leaves just that job's few bytes). Tested in `examples/async/test/env_lifetime.test.mjs` (fails every
+  time under Bun before the fix).
+
 ## [1.18.0]
 
 ### Added

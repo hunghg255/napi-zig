@@ -42,7 +42,9 @@
 //! is busy, until `n` items are waiting (a bounded buffer of converted
 //! values); then it pauses - no thread is held - and resumes as soon as the
 //! consumer takes one. An error is delivered in order, after the items
-//! produced before it.
+//! produced before it. A result that cannot be kept (out of memory, or the
+//! env going away) ends the iteration there: the `next()` after the items
+//! kept before it rejects with the error (1.19).
 //!
 //! ## Which thread runs a step
 //!
@@ -323,6 +325,11 @@ pub fn Engine(comptime T: type, comptime mode: Mode, comptime what: []const u8) 
             in_flight: bool = false,
             /// No step will be started any more.
             finished: bool = false,
+            /// A result read ahead could not be kept (out of memory, or
+            /// the env is going away and runs no JS any more): the
+            /// iteration ended there, and the `next()` after the items
+            /// kept before it rejects with this error.
+            lost: ?anyerror = null,
             /// Results produced ahead of the consumer, oldest first.
             buffered: std.ArrayList(Buffered) = .empty,
             /// `next()` / `return()` / `throw()` calls waiting, oldest first.
@@ -679,7 +686,16 @@ pub fn Engine(comptime T: type, comptime mode: Mode, comptime what: []const u8) 
             box.in_flight = false;
             freeServing(box);
             if (box.exhausted.load(.acquire)) box.finished = true;
-            deliver(env, box, outcome) catch {};
+            const read_ahead_step = !box.answers_request and box.requests.items.len == 0;
+            deliver(env, box, outcome) catch |err| if (read_ahead_step) {
+                // Rather than drop the result and read on - which, while
+                // the env is torn down (a worker exits or is terminated),
+                // queued steps until the end of the iteration, so that a
+                // worker reading ahead from a long or endless producer
+                // never exited - the iteration ends here, with the error.
+                box.finished = true;
+                box.lost = err;
+            };
             if (box.finished) {
                 // Nothing more is coming for the others.
                 endWaiters(env, box);
@@ -790,6 +806,7 @@ pub fn Engine(comptime T: type, comptime mode: Mode, comptime what: []const u8) 
         fn stop(env: Env, box: *Box) void {
             box.stopped.store(true, .release);
             box.finished = true;
+            box.lost = null;
             for (box.buffered.items) |entry| entry.held.deinit(env);
             box.buffered.clearRetainingCapacity();
             if (polls and box.parked) {
@@ -841,6 +858,9 @@ pub fn Engine(comptime T: type, comptime mode: Mode, comptime what: []const u8) 
                     const entry = box.buffered.orderedRemove(0);
                     const value = try entry.held.take(env);
                     try settle(env, deferred, entry.ok, value);
+                } else if (box.lost) |err| {
+                    box.lost = null;
+                    try settle(env, deferred, false, try env.createZigError(err));
                 } else {
                     try settle(env, deferred, true, try doneResult(env));
                 }
