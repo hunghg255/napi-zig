@@ -148,7 +148,10 @@ npm test    # node --test
 ```
 
 `test/index.test.js` uses `node:test`; add your own cases next to it.
-A typical edit-build-test loop is `npm run build:debug && npm test`.
+A typical edit-build-test loop is `npm run build:debug && npm test`, or
+let `npm run dev` (`napi-zig build --watch --debug --run "node --test"`,
+experimental, 1.18) do it: it rebuilds whenever a source file changes and
+runs the tests after each build, until Ctrl+C.
 
 ## 5. Build every platform
 

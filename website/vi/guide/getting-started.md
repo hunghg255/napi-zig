@@ -144,7 +144,10 @@ npm test    # node --test
 ```
 
 `test/index.test.js` dùng `node:test`; thêm test của bạn bên cạnh. Vòng lặp
-sửa-build-test thường là `npm run build:debug && npm test`.
+sửa-build-test thường là `npm run build:debug && npm test`, hoặc để
+`npm run dev` (`napi-zig build --watch --debug --run "node --test"`, thử
+nghiệm, 1.18) làm việc đó: nó build lại mỗi khi file nguồn thay đổi và chạy
+test sau mỗi lần build, cho đến khi bấm Ctrl+C.
 
 ## 5. Build mọi nền tảng
 

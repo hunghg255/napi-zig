@@ -5,6 +5,37 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
+## [Unreleased]
+
+### Added
+
+- **`napi-zig build --watch`** (experimental): a development loop. It runs
+  `zig build --watch` - one per target: the host platform by default, or
+  each `--target`, wasm targets included - so Zig watches exactly the files
+  its build graph reads (sources, `build.zig`, the napi package,
+  `@embedFile`d files) and keeps its cache warm. The CLI follows the rounds
+  on zig's stderr (`--error-style verbose_clear` marks the start of each
+  rebuild, `--summary line` its end and result) and after each successful
+  one writes the same files as `napi-zig build`, copied from the watch's
+  own prefix (`build()` takes such a prefix as `installed`: a second zig
+  building the project would make the watching one reconfigure). It
+  prints a line per build - `building`, `build ok` with the time and what
+  it wrote, or `build failed` with the first error under Zig's own output
+  - keeps going after failures and stops cleanly on Ctrl+C. Where Zig's
+  watcher cannot run (an OS it has none for, or Linux before 5.17) it
+  falls back to a debounced `fs.watch` of the project's own sources and
+  build files and a plain `zig build` per change (`NAPI_ZIG_WATCH=node`
+  forces this); when `build.zig` stops compiling, which ends
+  `zig build --watch`, it is started again on the next change.
+  `--run <cmd>` reruns a shell command after each build that changed the
+  outputs, stopping a run still going (and what it started) first, so the
+  addon is never replaced under a process that has it loaded. New
+  projects get `"dev": "napi-zig build --watch --debug --run \"node
+  --test\""`. Not available with `--all` or `darwin-universal`. Tested in
+  `cli/test/watch.test.mjs` with a real project: a change picked up by
+  `--run`, a compile error and the recovery, through both watchers, and a
+  wasm target; skipped on Windows, where it is not tested yet.
+
 ## [1.17.0]
 
 ### Added

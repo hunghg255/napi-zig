@@ -51,6 +51,7 @@ dependency, so `npx napi-zig ...` uses that version.
 ```
 napi-zig new <name> [--napi-path <dir>] [--napi-url <url>]
 napi-zig build [--target <id>]... [--all] [--debug] [--optimize <m>] [--glibc <ver>] [--dynamic-host] [-- <zig build args>]
+napi-zig build --watch [--target <id>]... [--debug] [--run <cmd>]
 napi-zig artifacts [--target <id>]... [--out-dir <dir>] [--clean]
 napi-zig publish [--dry-run] [--tag <tag>] [--otp <code>] [--provenance] [--access <a>]
 napi-zig version [<newversion> | major | minor | patch | premajor | preminor | prepatch | prerelease] [--preid <id>] [--dry-run] [--force]
@@ -61,7 +62,7 @@ napi-zig targets
 | Command | What it does |
 | --- | --- |
 | `new` | scaffolds a project: `src/lib.zig`, `build.zig`, the `index.js` loader, `browser.mjs`, tests, a GitHub Actions workflow |
-| `build` | runs `zig build` and writes `<name>.<target>.node` (+ `index.d.ts`) next to `package.json`; defaults to the host platform, optimized (`fast`) |
+| `build` | runs `zig build` and writes `<name>.<target>.node` (+ `index.d.ts`) next to `package.json`; defaults to the host platform, optimized (`fast`); with `--watch` (experimental) it keeps rebuilding on changes - see [Rebuilding on changes](#rebuilding-on-changes) |
 | `artifacts` | creates `npm/<target>/` packages (with `os`, `cpu`, `libc`) and lists them in `optionalDependencies`; takes the binaries from `--out-dir` if `build` wrote them there; reports packages of targets no longer in `napi.targets`, and `--clean` removes them |
 | `publish` | verifies the packages, then `npm publish`es each platform package and finally the main one; `--dry-run` uploads nothing. A package whose version is already on the registry (`npm view`) is skipped, so after a partial failure - a network error, a rate limit - running it again publishes the rest; the main package goes out only once every platform package is there |
 | `version` | gives the main package and every `npm/<target>/` package one version and pins it in `optionalDependencies` (1.17): without an argument it syncs them to `package.json` (the form for npm's `version` script), with one it bumps them all - see [Releasing](#releasing) |
@@ -111,6 +112,40 @@ my-addon/                      the main package
 
 Each platform package declares `os` / `cpu` (and `libc` on Linux), so npm
 installs only the matching one from `optionalDependencies`.
+
+### Rebuilding on changes
+
+`napi-zig build --watch` (1.18, experimental) is the development loop: it
+rebuilds whenever a file the build reads changes, and `--run` reruns a
+command after each build.
+
+```sh
+napi-zig build --watch --debug --run "node --test"   # npm run dev in new projects
+```
+
+```
+napi-zig: [10:42:07] building linux-x64-gnu
+napi-zig: [10:42:10] build ok: linux-x64-gnu (2.8s), wrote my-addon.linux-x64-gnu.node
+napi-zig: [10:42:10] running node --test
+...
+napi-zig: [10:42:15] build failed: linux-x64-gnu (0.1s): src/lib.zig:6:18: error: expected ';' after statement
+```
+
+- It runs `zig build --watch`, so Zig watches exactly what its build graph
+  reads (your sources, `build.zig`, the napi package, `@embedFile`d files)
+  and keeps its cache warm. After each successful build the CLI writes the
+  same files as `napi-zig build`; Zig's errors are shown above a failure
+  line, the last good binary stays, and the loop goes on. Ctrl+C stops it.
+- The host platform by default (Zig's `native` target), or each `--target`
+  (wasm targets too), each with a `zig build --watch` of its own; not
+  `--all` or `darwin-universal`.
+- `--run <cmd>` runs after each build that changed the outputs. A run
+  still going is stopped first, with the processes it started, so the
+  addon is never replaced under a process that has it loaded.
+- Where Zig's watcher cannot run (Linux before 5.17, say), the CLI watches
+  the project's own `*.zig`, `*.zon` and C files with `fs.watch` and runs
+  a plain `zig build` per change (`NAPI_ZIG_WATCH=node` forces this).
+- Tested on Linux and macOS; not yet on Windows.
 
 ### Checking the setup
 
@@ -188,6 +223,8 @@ nothing.
 
 - `NAPI_ZIG_ZIG`: the `zig` executable to use (default: `zig` on `PATH`).
 - `NAPI_ZIG_NPM`: the `npm` executable `publish` uses.
+- `NAPI_ZIG_WATCH=node`: `build --watch` watches the project's files with
+  `fs.watch` instead of running `zig build --watch`.
 - `ANDROID_NDK_HOME` (or `ANDROID_NDK_ROOT`, `ANDROID_NDK_LATEST_HOME`,
   `ANDROID_NDK`): the Android NDK for `android-arm64`. Zig ships no
   Android libc, so the build points `zig build --libc` at the NDK's
