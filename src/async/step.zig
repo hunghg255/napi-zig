@@ -90,9 +90,12 @@ pub const Held = struct {
     }
 };
 
-/// One producer's steps (an async iterator's), each run on the pool like
-/// `run`'s, where the pool thread of a step may serve the next one too
-/// (1.18).
+/// One producer's steps, one at a time, each run on the pool like `run`'s,
+/// where the pool thread of a step may serve the next one too: an async
+/// iterator's (1.18), a sink's or transform's, either side of a concurrent
+/// duplex (1.19). What a step does is the owner's (`VTable.run`): it sets
+/// up the next step before `start`, and the pool thread reads that only
+/// once the step is its.
 ///
 /// A step costs a round trip between the JS thread and a pool thread: the
 /// JS thread queues the work and a pool thread wakes up for it, then the
@@ -111,9 +114,9 @@ pub const Held = struct {
 /// work (file system calls, other tasks), so it is bounded: after a wait in
 /// vain the next steps go straight back to the pool (1, then 2, 4... up to
 /// 64 steps with each miss in a row); a pool thread never waits after a
-/// step that ended the iteration, failed or returned `.pending`; at most
+/// step that ended its producer, failed or returned `.pending`; at most
 /// two pool threads of the process wait at a time (one on a machine with
-/// two CPUs, none with one), whatever the number of iterators; and a pool
+/// two CPUs, none with one), whatever the number of lanes; and a pool
 /// thread gives itself back to the pool after 128 steps in a row, so that
 /// work queued behind it gets its turn. Not on WebAssembly (there `run` is
 /// used).

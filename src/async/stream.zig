@@ -354,6 +354,12 @@ fn Engine(comptime T: type, comptime duplex: bool) type {
             /// for a transform or sink, one per side for a concurrent
             /// duplex.
             runners: if (step.Lane.enabled) [runner_count]Runner else void = undefined,
+            /// Pool jobs of the lanes: each keeps the memory (not the
+            /// value: `refs`) until it ends, as one that ran a step may
+            /// still wait for the next for a moment after it.
+            lane_jobs: u32 = 0,
+            /// `refs` reached 0: everything but the memory is gone.
+            released: bool = false,
 
             fn release(box: *Box, env: Env) void {
                 box.refs -= 1;
@@ -371,6 +377,14 @@ fn Engine(comptime T: type, comptime duplex: bool) type {
                     for (&box.runners) |*r| r.arena.deinit();
                 }
                 if (@hasDecl(T, "deinit")) box.state.deinit();
+                box.released = true;
+                box.free();
+            }
+
+            /// Frees the memory of a released box once nothing can reach
+            /// it any more.
+            fn free(box: *Box) void {
+                if (step.Lane.enabled and box.lane_jobs != 0) return; // (the last job's end frees it)
                 // A waker may be called until `deinit` returns, so a wake
                 // posted just before may still be on its way.
                 if (polls and box.hub.postInFlight()) {
@@ -806,11 +820,13 @@ fn Engine(comptime T: type, comptime duplex: bool) type {
         }
 
         fn runnerHold(lane: *step.Lane, _: Env) void {
-            laneRunner(lane).box.refs += 1;
+            laneRunner(lane).box.lane_jobs += 1;
         }
 
-        fn runnerRelease(lane: *step.Lane, env: Env) void {
-            laneRunner(lane).box.release(env);
+        fn runnerRelease(lane: *step.Lane, _: Env) void {
+            const box = laneRunner(lane).box;
+            box.lane_jobs -= 1;
+            if (box.released) box.free();
         }
 
         fn stepOver(env: Env, box: *Box, lane: Lane) void {
@@ -865,6 +881,8 @@ fn Engine(comptime T: type, comptime duplex: bool) type {
             const box: *Box = @alignCast(@fieldParentPtr("hub", hub));
             hub.received();
             if (box.dead) return config.allocator.destroy(box);
+            // (Released, and a lane's job still holds the memory.)
+            if (box.released) return;
             const env = maybe_env orelse return;
             // (Held here: a step that fails to restart can end the others.)
             box.refs += 1;

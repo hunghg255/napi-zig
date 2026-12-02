@@ -74,7 +74,7 @@ function wrapping asks `async/work.zig` whether a return type is a task.)
 | `async/waker.zig` | `Poll(T)` and `Waker`: stream steps (a concurrent duplex's, a sink's, an async iterator's) and `Async` work functions that return `.pending` are parked and run again when woken from any thread (an epoch counter, and one thread-safe function per env that posts parked streams and tasks to the JS thread). |
 | `async/latch.zig` | `Latch(T)` (1.15; stable from 1.18): a one-shot event with a value; a reference-counted handle whose state keeps the wakers of the steps that poll it (deduplicated by hub) and an `std.Io.Event` for blocked threads; `task()` is an `Async` work function that polls it. |
 | `async/channel.zig` | `Channel(T)` (1.15; stable from 1.18): a bounded ring from any number of sender handles to one `Receiver` (an `AsyncIterator` state: `next(alloc, waker)`); values deep-copied with the thread-safe functions' `clone`, into an arena per value when `T` points to memory; one lock, a condition for blocked threads, the receiver's waker and those of senders waiting for room. Ends when the last sender handle goes or on `close`. |
-| `async/step.zig` | Internal: a pool step whose outcome native code handles on the JS thread (`Async.startNative`); `Lane` (1.18), the steps of one async iterator, where the pool thread of a step may wait for the next (item 35); and `Held`, a reference to any JS value. |
+| `async/step.zig` | Internal: a pool step whose outcome native code handles on the JS thread (`Async.startNative`); `Lane` (1.18), the steps of one async iterator - from 1.19 also of a sink, a transform, or one side of a concurrent duplex - where the pool thread of a step may wait for the next (item 35); and `Held`, a reference to any JS value. |
 | `async/wasm_pool.zig` | The bounded thread pool `Async` uses on threaded WebAssembly (queue + futex on wasm atomics). |
 | **`src/binding/`** | |
 | `binding/function.zig` | `callback(fn, Self)` turns a Zig function or method into a `napi_callback`: argument decoding, injected parameters, the per-call allocator, error union -> JS exception. `boundCallback(fn, Self, Bound)` (1.10): the same with a first parameter taken from the callback's data pointer. `validate` for named compile errors. |
@@ -579,6 +579,23 @@ pub fn declarations(gpa, comptime Root: type, source: ?*const SourceInfo) ![]u8
     changes which thread runs a step and how its result travels, and it
     holds the engine's box (a reference of its own) until its work
     completes. Not on WebAssembly, whose pool is napi-zig's own.
+
+    1.19 runs the steps of `Sink` and `Duplex` the same way, through the
+    same `Lane` rather than a copy: a sink or transform has one lane for
+    all its steps (write, read, close, abort - one at a time, as before), a
+    concurrent duplex one per side. The engine keeps a runner per lane
+    that records the kind of the next step and a write's chunk before
+    `start`; the pool thread reads them only after the step is its (the
+    compare-and-swap, or queueing the work). The rest of the engine -
+    which step is due, roots, parking, teardown - did not change; a lane
+    only stops waiting after an error, a `.pending` step, the end of a
+    concurrent readable side, a sink's close or an abort. A lane's pool
+    job keeps the engine's memory, not its value: `deinit` still runs
+    once both JS sides are collected and no step is in flight, and the
+    memory goes when the last job ends. A transform takes up to three
+    steps per chunk (the write, the read that produces the output, the
+    read that finds nothing more), so it gained most: about 9x items per
+    second through `pipeThrough` under Node.js (bench/README.md).
 
 ## Lifetimes
 
