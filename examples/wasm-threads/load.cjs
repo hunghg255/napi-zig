@@ -176,6 +176,13 @@ module.exports = function loadThreadedWasmAddon(path, options = {}) {
     onCreateWorker: () => new Worker(join(__dirname, 'worker.cjs'), { env: process.env }),
     // Wait until a new thread is really running before spawn returns.
     waitThreadStart: 5000,
+    // Under Bun, keep the worker of a thread that has finished for the next
+    // one instead of terminating it: tearing down a worker that instantiated
+    // the module races with any other thread growing the shared memory
+    // (JavaScriptCore reads the dying worker's instance and crashes,
+    // "Segmentation fault at address 0x10"). Kept workers are unreferenced
+    // and do not hold the process open.
+    reuseWorker: globalThis.Bun ? true : undefined,
     overwriteImports(imports) {
       imports.env.memory = memory
     },
