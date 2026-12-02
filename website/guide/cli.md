@@ -185,7 +185,9 @@ napi-zig: [10:42:15] build failed: linux-x64-gnu (0.1s): src/lib.zig:6:18: error
 - Where Zig's watcher cannot run (Linux before 5.17, say), the CLI watches
   the project's own `*.zig`, `*.zon` and C files with `fs.watch` and runs
   a plain `zig build` per change (`NAPI_ZIG_WATCH=node` forces this).
-- Tested on Linux and macOS; not yet on Windows.
+- Tested on Linux and macOS; not yet on Windows. On macOS Zig's watcher
+  can miss a save that lands the moment a failed build ends; save again
+  if nothing rebuilds.
 
 ### Checking the setup
 

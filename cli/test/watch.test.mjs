@@ -157,7 +157,16 @@ describe('build --watch', { skip }, () => {
       assert.equal(watch.child.exitCode, null)
 
       from = watch.mark()
+      // On macOS Zig's watcher can miss an edit that lands as a failed round
+      // ends (seen on CI: nothing in four minutes); a later save is seen, so
+      // save again until a round starts. The fs.watch fallback needs none.
       setSum('a + b + 1000')
+      if (env.NAPI_ZIG_WATCH !== 'node' && process.platform === 'darwin') {
+        for (let i = 0; i < 10 && !/building /.test(watch.output.slice(from)); i++) {
+          await new Promise((done) => setTimeout(done, 5_000))
+          if (!/building /.test(watch.output.slice(from))) setSum('a + b + 1000')
+        }
+      }
       await watch.waitFor(/SUM=1003\b[\s\S]*exited with code 0/, from)
       assert.doesNotMatch(watch.output.slice(from), /build failed/)
 
