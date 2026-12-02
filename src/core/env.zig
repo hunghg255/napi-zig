@@ -528,6 +528,10 @@ pub const InstanceData = struct {
     /// Where `napi.Captured.deinit` sends a value to be released on the JS
     /// thread: created on first use, closes with the env.
     release_tsfn: c.napi_threadsafe_function = null,
+    /// Where a pool thread posts the result of an async iterator's step
+    /// before it waits for the next one (`step.Lane`, 1.18): created on
+    /// first use, closes with the env.
+    step_tsfn: c.napi_threadsafe_function = null,
     /// Stream steps parked on a waker; while there are any, `wake_tsfn`
     /// keeps the event loop alive.
     parked_steps: u32 = 0,
