@@ -13,9 +13,24 @@ import { TARGETS, hostTargetId } from '../lib/targets.mjs'
 const HELP = `napi-zig - build Node.js addons written in Zig
 
 Usage:
-  napi-zig new <name> [--napi-path <dir>] [--napi-url <url>]
+  napi-zig new <name> [--wasm [--threads]] [--targets <list>] [--no-ci]
+               [--package-manager <pm>] [--napi-path <dir>] [--napi-url <url>]
       Scaffold a new addon project in ./<name> (source, build files, loader,
       tests and GitHub Actions workflow).
+        --targets <list>  the initial "napi.targets", comma-separated (see
+                          "targets"; default: Linux x64/arm64 glibc and musl,
+                          macOS x64/arm64, Windows x64/arm64)
+        --wasm            add wasm32-wasi: emnapi as devDependencies, a
+                          build:wasm script, test/wasm.test.mjs and a browser
+                          demo (demo/, "npm run demo"); CI tests the wasm
+                          build on every OS. Also with wasm ids in --targets
+        --threads         with --wasm: add wasm32-wasi-threads as well
+        --no-ci           no GitHub Actions workflow
+        --package-manager <pm>
+                          npm (default), pnpm, yarn or bun: the commands of
+                          the workflow and of the next steps printed
+        --napi-path <dir> depend on a local napi-zig checkout
+        --napi-url <url>  the napi-zig package to fetch (default: this release)
 
   napi-zig build [--target <id>]... [--all] [--debug] [--out-dir <dir>] [--watch [--run <cmd>]] [-- <zig build args>]
       Run zig build and write <name>.<target>.node (+ index.d.ts) next to
@@ -112,6 +127,12 @@ function main() {
       cwd: { type: 'string' },
       'napi-path': { type: 'string' },
       'napi-url': { type: 'string' },
+      targets: { type: 'string', multiple: true },
+      wasm: { type: 'boolean' },
+      threads: { type: 'boolean' },
+      // (parseArgs only knows --no-<flag> from Node.js 22.4.)
+      'no-ci': { type: 'boolean' },
+      'package-manager': { type: 'string' },
       help: { type: 'boolean', short: 'h' },
       version: { type: 'boolean', short: 'v' },
     },
@@ -130,7 +151,18 @@ function main() {
 
   switch (command) {
     case 'new':
-      newProject({ name: rest[0], cwd: values.cwd, napiPath: values['napi-path'], napiUrl: values['napi-url'] })
+      if (values.target) throw new Error('new takes --targets <list> (the initial "napi.targets"), not --target')
+      newProject({
+        name: rest[0],
+        cwd: values.cwd,
+        napiPath: values['napi-path'],
+        napiUrl: values['napi-url'],
+        targets: values.targets,
+        wasm: values.wasm,
+        threads: values.threads,
+        ci: !values['no-ci'],
+        packageManager: values['package-manager'],
+      })
       break
     case 'build': {
       if (values.run !== undefined && !values.watch) throw new Error('--run needs --watch')

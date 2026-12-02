@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{{PACKAGE_NAME}} in the browser</title>
+    <style>
+      body { font: 16px/1.5 system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+      pre { background: #f4f4f5; padding: 1rem; border-radius: 6px; white-space: pre-wrap; }
+      body[data-status='failed'] pre { color: #b91c1c; }
+    </style>
+  </head>
+  <body>
+    <h1>{{PACKAGE_NAME}} in the browser</h1>
+    <p>
+      The <code>{{FLAVOUR}}</code> build of the addon, loaded with <code>load()</code> from
+      <code>{{PACKAGE_NAME}}/{{FLAVOUR}}/load</code>{{#THREADS_DEMO}} in a Web Worker (the threaded build blocks, which a page's main thread may not){{/THREADS_DEMO}}.
+      Build it with <code>{{RUN}} build:wasm</code> and serve this page with <code>{{RUN}} demo</code>.
+    </p>
+    <pre id="output">loading...</pre>
+    <script type="module" src="./main.mjs"></script>
+  </body>
+</html>
