@@ -221,15 +221,17 @@ describe('an async iterator reading ahead when its env goes away (1.19)', () => 
   // teardown can no longer keep what a step produces; before 1.19 the
   // result was dropped and the next step queued, for as long as the
   // producer went on, so that the worker never finished exiting (Node.js
-  // and Bun spun in their teardown).
+  // and Bun spun in their teardown). Next to it a plain iterator read as
+  // fast as it comes, whose pool thread waits for its next step (1.18)
+  // as the env goes.
   for (const terminate of [false, true]) {
     test(`the worker ${terminate ? 'is terminated' : 'exits'} while it reads`, { timeout: 60_000 }, async () => {
       for (let round = 0; round < 5; round++) {
         await inWorker(`
           let n = 0
-          ;(async () => {
-            for await (const value of addon.countTo(4_000_000_000, 8)) {
-              if (++n !== 100) continue
+          for (const it of [addon.countTo(4_000_000_000, 8), addon.squares(60_000)]) (async () => {
+            for await (const value of it) {
+              if (++n !== 200) continue
               parentPort.postMessage('reading')
               ${terminate ? '' : `setTimeout(() => process.exit(0), ${round % 3})`}
             }
