@@ -311,6 +311,8 @@ export function watch(options) {
     child.on('error', (err) => {
       session.child = null
       status(`build failed: ${session.target.id}: ${err.code === 'ENOENT' ? `'${zigExe()}' was not found in PATH` : err.message}`)
+      // Nothing can be built without zig.
+      process.exitCode = 1
       if (!stopping) stop()
     })
     child.on('close', (code, signal) => {
