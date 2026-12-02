@@ -72,9 +72,9 @@ function wrapping asks `async/work.zig` whether a return type is a task.)
 | `async/stream_reader.zig` | `ReadableStreamReader(T)` (1.9): a JS `ReadableStream` read from Zig. Two thread-safe functions whose JS callbacks are native functions bound to the JS reader (`read`, `cancel`), built on the reply machinery of `threadsafe_function.zig`; a refcounted state (spin lock) holds the read in flight and the `Waker` of the `next` waiting for it, which a cancel wakes. |
 | `async/stream.zig` | `Sink(S)` (a `WritableStream`) and `Duplex(D)` (a `{ readable, writable }` pair, a transform or - `napi_duplex = .concurrent` - socket-style): one engine that schedules write, read, close and abort steps on the pool, one at a time, or one per lane (read, write) for a concurrent duplex; a sink's or a concurrent duplex's steps may also park until woken (`waker.zig`). Teardown (error, abort, cancel, the writable's abort signal) records its reason, which a write or close cut short rejects with. |
 | `async/waker.zig` | `Poll(T)` and `Waker`: stream steps (a concurrent duplex's, a sink's, an async iterator's) and `Async` work functions that return `.pending` are parked and run again when woken from any thread (an epoch counter, and one thread-safe function per env that posts parked streams and tasks to the JS thread). |
-| `async/latch.zig` | `Latch(T)` (1.15): a one-shot event with a value; a reference-counted handle whose state keeps the wakers of the steps that poll it (deduplicated by hub) and an `std.Io.Event` for blocked threads; `task()` is an `Async` work function that polls it. |
-| `async/channel.zig` | `Channel(T)` (1.15): a bounded ring from any number of sender handles to one `Receiver` (an `AsyncIterator` state: `next(alloc, waker)`); values deep-copied with the thread-safe functions' `clone`, into an arena per value when `T` points to memory; one lock, a condition for blocked threads, the receiver's waker and those of senders waiting for room. Ends when the last sender handle goes or on `close`. |
-| `async/step.zig` | Internal: a pool step whose outcome native code handles on the JS thread (`Async.startNative`), and `Held`, a reference to any JS value. |
+| `async/latch.zig` | `Latch(T)` (1.15; stable from 1.18): a one-shot event with a value; a reference-counted handle whose state keeps the wakers of the steps that poll it (deduplicated by hub) and an `std.Io.Event` for blocked threads; `task()` is an `Async` work function that polls it. |
+| `async/channel.zig` | `Channel(T)` (1.15; stable from 1.18): a bounded ring from any number of sender handles to one `Receiver` (an `AsyncIterator` state: `next(alloc, waker)`); values deep-copied with the thread-safe functions' `clone`, into an arena per value when `T` points to memory; one lock, a condition for blocked threads, the receiver's waker and those of senders waiting for room. Ends when the last sender handle goes or on `close`. |
+| `async/step.zig` | Internal: a pool step whose outcome native code handles on the JS thread (`Async.startNative`); `Lane` (1.18), the steps of one async iterator, where the pool thread of a step may wait for the next (item 35); and `Held`, a reference to any JS value. |
 | `async/wasm_pool.zig` | The bounded thread pool `Async` uses on threaded WebAssembly (queue + futex on wasm atomics). |
 | **`src/binding/`** | |
 | `binding/function.zig` | `callback(fn, Self)` turns a Zig function or method into a `napi_callback`: argument decoding, injected parameters, the per-call allocator, error union -> JS exception. `boundCallback(fn, Self, Bound)` (1.10): the same with a first parameter taken from the callback's data pointer. `validate` for named compile errors. |
@@ -478,8 +478,8 @@ pub fn declarations(gpa, comptime Root: type, source: ?*const SourceInfo) ![]u8
     standard makes it the prototype of the prototype of a
     `ReadableStream`'s async iterator, checked to look the part, and
     async generator classes still define `[Symbol.asyncIterator]`
-    themselves for hosts without it. `napi_extends` (1.15; a compile
-    error before): an instance's box carries the state of every
+    themselves for hosts without it. `napi_extends` (1.15, stable from
+    1.18; a compile error before): an instance's box carries the state of every
     generator class in its chain, nested the way the struct embeds its
     bases, and a generator member finds its class's state from the box
     header - in its own box layout when the instance is exactly of its
@@ -552,6 +552,33 @@ pub fn declarations(gpa, comptime Root: type, source: ?*const SourceInfo) ![]u8
     freed, and finds the key gone instead. This also covers a host that
     never runs a call still queued at teardown (Deno 2.9), though there
     the call's arguments stay.
+35. **An async iterator's pool thread may wait for its next step (1.18).**
+    A step of an async iterator used to cost a full trip through the
+    pool: queue the work, wake a pool thread (a futex), run, signal the
+    loop (an eventfd), wake the JS thread (epoll) - about 30 us on a VM,
+    nearly all of it waking threads, so a `for await` ran at about the
+    rate of `await addAsync()`. `step.Lane` keeps the pool thread for the
+    next step when it comes soon: after a step it posts the result through
+    a thread-safe function of the env (`step_tsfn`) and spins for up to
+    50 us; the JS thread hands the next step over with a compare-and-swap
+    (`lingering` -> `handed`) instead of queueing work, and since a
+    thread-safe function delivers its posts in a loop, the next result
+    often arrives before the JS thread sleeps (Node.js: about 8x the
+    items per second; Bun, whose thread-safe function wakes its loop for
+    each post: about 2.5x). Otherwise the thread gives the lane back
+    (`lingering` -> `idle`) and the work's completion delivers the result,
+    as before; both sides go through the same compare-and-swap, so a step
+    is either handed over or queued. The wait is bounded because it takes
+    a thread from the pool (file system calls and other tasks share it)
+    and burns CPU: never after the end, an error or `.pending`; after a
+    wait in vain the next 1, 2, 4 ... 64 steps do not wait; at most two
+    pool threads wait in the process (one with two CPUs, none with one);
+    a thread goes back to the pool after 128 steps, so work queued behind
+    it gets a turn. What a step does, its order, read-ahead, `Poll` and
+    when `deinit` runs are the engine's and unchanged; the lane only
+    changes which thread runs a step and how its result travels, and it
+    holds the engine's box (a reference of its own) until its work
+    completes. Not on WebAssembly, whose pool is napi-zig's own.
 
 ## Lifetimes
 
@@ -660,7 +687,8 @@ tests/
 bench/                       napi-zig vs C vs napi-rs vs plain JS
 cli/                         @hunghg255/napi-zig-cli: new / build / artifacts / publish (bin, lib, template, test);
                              lib/wasm.mjs generates the emnapi loaders of wasm packages (Node.js and browser),
-                             lib/wasm-memory.mjs reads a module's memory bounds, lib/browser-wasi.mjs is their WASI
+                             lib/wasm-memory.mjs reads a module's memory bounds, lib/browser-wasi.mjs is their WASI,
+                             lib/esm.mjs the ES module entries that export an addon's exports by name
 tools/gen_c_wrappers.py      regenerates the call wrappers in src/sys/sys.zig
 docs/API.md                  public API: stable vs experimental
 vendor/node-api-headers/     upstream headers + .def files (MIT)

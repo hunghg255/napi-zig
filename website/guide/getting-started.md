@@ -30,7 +30,7 @@ every target.
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon
 cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.17.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.18.0
 npm install
 ```
 
@@ -46,8 +46,9 @@ my-addon/
 ├── build.zig              napi.addAddon(...)
 ├── build.zig.zon          the napi dependency
 ├── index.js               loader: picks the binary for the platform
+├── index.d.mts            types of index.mjs, the ES module entry that build writes
 ├── browser.mjs            entry for browsers and bundlers (WebAssembly)
-├── test/index.test.js     node:test tests
+├── test/                  node:test tests (require and import)
 ├── package.json           "napi": { "name", "targets" }, scripts
 └── .github/workflows/ci.yml   build every target, test on each OS, publish on a tag
 ```
@@ -110,13 +111,22 @@ npm run build:debug    # napi-zig build --debug: safety checks and debug info
 ```
 
 This writes `my-addon.<target>.node` (for example
-`my-addon.linux-x64-gnu.node`) and `index.d.ts` next to `package.json`.
-`index.js` loads the binary for the current platform:
+`my-addon.linux-x64-gnu.node`), `index.d.ts` and `index.mjs` next to
+`package.json`. `index.js` loads the binary for the current platform:
 
 ```js
 const addon = require('my-addon') // or require('.') inside the project
 addon.sum(2, 3)            // 5
 await addon.fib(30)        // 832040
+```
+
+From an ES module, import the exports by name, or the addon as the
+default export - `index.mjs` re-exports `index.js`'s exports by name:
+
+```js
+import addon, { sum, fib } from 'my-addon'
+sum(2, 3)                  // 5
+await fib(30)              // 832040
 ```
 
 and `index.d.ts` describes it:
@@ -148,7 +158,10 @@ npm test    # node --test
 ```
 
 `test/index.test.js` uses `node:test`; add your own cases next to it.
-A typical edit-build-test loop is `npm run build:debug && npm test`.
+A typical edit-build-test loop is `npm run build:debug && npm test`, or
+let `npm run dev` (`napi-zig build --watch --debug --run "node --test"`,
+experimental, 1.18) do it: it rebuilds whenever a source file changes and
+runs the tests after each build, until Ctrl+C.
 
 ## 5. Build every platform
 
@@ -179,9 +192,10 @@ npm run build:all      # napi-zig build --all
 ## 6. Publish with prebuilt platform packages
 
 napi-zig uses the layout of popular prebuilt addons: the main package holds
-`index.js`, `index.d.ts` and `browser.mjs`, and each platform is a small
-package `<name>-<target>` listed in `optionalDependencies`, so npm installs
-only the one that matches the user's machine.
+`index.js`, `index.mjs`, their declarations and `browser.mjs`, and each
+platform is a small package `<name>-<target>` listed in
+`optionalDependencies`, so npm installs only the one that matches the
+user's machine.
 
 ```sh
 npx napi-zig artifacts          # npm/<target>/package.json (os, cpu, libc) + optionalDependencies
@@ -206,7 +220,7 @@ The CLI only drives `zig build`. To add an addon to an existing Zig
 project, fetch the package and call `addAddon` from `build.zig`:
 
 ```sh
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.17.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.18.0
 ```
 
 ```zig

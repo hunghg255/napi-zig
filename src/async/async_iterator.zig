@@ -44,6 +44,20 @@
 //! consumer takes one. An error is delivered in order, after the items
 //! produced before it.
 //!
+//! ## Which thread runs a step
+//!
+//! A step runs on the libuv thread pool (Node.js' and Deno's; Bun's own
+//! pool under Bun). From 1.18 a pool thread that has just run a step may
+//! wait there for the next one, for up to 50 us: when the consumer asks
+//! for items as fast as they come (a `for await` loop, a read-ahead
+//! buffer), the steps then skip the trip through the pool's queue and the
+//! results reach the JS thread before it goes back to sleep - up to about
+//! 8x the items per second under Node.js, 2.5x under Bun. The wait is
+//! bounded (at most two pool threads wait at a time, a thread goes back to
+//! the pool after 128 steps, and a slow consumer turns it off), so other
+//! work on the pool keeps its turn. Natively only; on WebAssembly every
+//! step is queued.
+//!
 //! The JS object is an `AsyncIterableIterator`, so it also feeds anything
 //! that accepts one: `stream.Readable.from(it)`, `ReadableStream.from(it)`.
 //!
@@ -346,7 +360,19 @@ pub fn Engine(comptime T: type, comptime mode: Mode, comptime what: []const u8) 
             /// step uses its value).
             instance: if (borrowed) c.napi_ref else void = if (borrowed) null else {},
             owner: if (borrowed) Owner else void = if (borrowed) undefined else {},
+
+            // Steps run through a lane (1.18; not on WebAssembly):
+            lane: if (step.Lane.enabled) step.Lane else void = if (step.Lane.enabled) .{ .vtable = &lane_vtable } else {},
+            /// The last step's result, until it is delivered.
+            produced: if (step.Lane.enabled) anyerror!Step else void = undefined,
+            /// The steps' allocator, reset once a result is delivered.
+            arena: if (step.Lane.enabled) ArenaAllocator else void = if (step.Lane.enabled) .init(config.allocator) else {},
         };
+
+        const lane_vtable: step.Lane.VTable = .{ .run = laneRun, .deliver = laneDeliver, .hold = laneHold, .release = laneRelease };
+
+        /// What a step's arena keeps for the next step.
+        const retained_arena = 16 * 1024;
 
         /// The parked step's bit in the hub.
         const lane_bit: u32 = 1;
@@ -430,6 +456,7 @@ pub fn Engine(comptime T: type, comptime mode: Mode, comptime what: []const u8) 
             } else {
                 retire(box);
             }
+            if (step.Lane.enabled) box.arena.deinit();
             // A waker may be called until `deinit` returns, so a wake
             // posted just before may still be on its way.
             if (polls and box.hub.postInFlight()) {
@@ -557,6 +584,50 @@ pub fn Engine(comptime T: type, comptime mode: Mode, comptime what: []const u8) 
             }
         }
 
+        /// Runs the step set up in `serving`: `stepDone` gets its outcome.
+        /// If this fails, nothing runs.
+        fn startStep(env: Env, box: *Box) Error!void {
+            if (step.Lane.enabled) return box.lane.start(env);
+            return step.run(env, Step, stepWork, .{box}, box, stepDone);
+        }
+
+        fn laneBox(lane: *step.Lane) *Box {
+            return @alignCast(@fieldParentPtr("lane", lane));
+        }
+
+        /// On a pool thread.
+        fn laneRun(lane: *step.Lane) bool {
+            const box = laneBox(lane);
+            box.produced = stepWork(box.arena.allocator(), box);
+            _ = box.produced catch return false;
+            if (polls and box.returned_pending.load(.acquire)) return false;
+            return !box.exhausted.load(.acquire) and !box.stopped.load(.acquire);
+        }
+
+        fn laneDeliver(lane: *step.Lane, env: Env, ran: bool) void {
+            const box = laneBox(lane);
+            // (A null reason: not even the error object could be made.)
+            const outcome: step.Outcome = if (!ran)
+                .{ .rejected = env.createZigError(error.AsyncWorkCancelled) catch null }
+            else if (box.produced) |produced|
+                if (produced.toNapi(env)) |value| .{ .resolved = value } else |err| .{
+                    .rejected = env.takeException() orelse (env.createZigError(err) catch null),
+                }
+            else |err|
+                .{ .rejected = env.createZigError(err) catch null };
+            // (The next step may start from `stepDone`.)
+            _ = box.arena.reset(.{ .retain_with_limit = retained_arena });
+            stepDone(box, env, outcome);
+        }
+
+        fn laneHold(lane: *step.Lane, _: Env) void {
+            laneBox(lane).refs += 1;
+        }
+
+        fn laneRelease(lane: *step.Lane, env: Env) void {
+            release(env, laneBox(lane));
+        }
+
         /// Starts a step if one is wanted: for the oldest request, or to
         /// fill the read-ahead buffer.
         fn pump(env: Env, box: *Box) Error!void {
@@ -577,7 +648,7 @@ pub fn Engine(comptime T: type, comptime mode: Mode, comptime what: []const u8) 
             box.in_flight = true;
             hold(env, box);
             if (polls) box.started_at = box.hub.epochNow();
-            step.run(env, Step, stepWork, .{box}, box, stepDone) catch |err| {
+            startStep(env, box) catch |err| {
                 box.in_flight = false;
                 box.answers_request = false;
                 freeServing(box);
@@ -622,7 +693,7 @@ pub fn Engine(comptime T: type, comptime mode: Mode, comptime what: []const u8) 
         /// flight, with its reference.
         fn rerun(env: Env, box: *Box) void {
             box.started_at = box.hub.epochNow();
-            step.run(env, Step, stepWork, .{box}, box, stepDone) catch |err| {
+            startStep(env, box) catch |err| {
                 box.in_flight = false;
                 freeServing(box);
                 failWaiters(env, box, err);

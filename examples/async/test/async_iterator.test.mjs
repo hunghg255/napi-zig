@@ -92,6 +92,31 @@ describe('AsyncIterator', () => {
     assert.deepEqual(read, [0, 1, 4, 9])
   })
 
+  test('fast consumers: long runs, several at once, with read-ahead, break and errors (1.18)', async () => {
+    // Steps handed straight to a pool thread that waits for them (and
+    // back to the pool every 128 steps, and when more iterators than
+    // waiting threads run at once) keep their order and their ends.
+    const expected = Array.from({ length: 1000 }, (_, i) => i * i)
+    const runs = await Promise.all(Array.from({ length: 6 }, () => collect(addon.squares(1000))))
+    for (const run of runs) assert.deepEqual(run, expected)
+    for (const readAhead of [1, 4, 300]) {
+      assert.deepEqual(await collect(addon.countTo(700, readAhead)), Array.from({ length: 700 }, (_, i) => i))
+    }
+    const it = addon.squares(1_000_000)
+    let seen = 0
+    for await (const value of it) {
+      assert.equal(value, seen * seen)
+      if (++seen === 500) break
+    }
+    assert.deepEqual(await it.next(), { value: undefined, done: true })
+    const failing = addon.countThenFail(300, 2)
+    const before = []
+    await assert.rejects(async () => {
+      for await (const value of failing) before.push(value)
+    }, { code: 'CountFailed' })
+    assert.deepEqual(before, Array.from({ length: 300 }, (_, i) => i))
+  })
+
   test('deinit runs after the iterator is collected', async () => {
     await collectUntil(() => addon.liveAsyncIterators() === 0)
     const before = addon.liveAsyncIterators()

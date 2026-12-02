@@ -5,7 +5,8 @@ Node.js addons written in Zig. No dependencies; it drives `zig build`.
 
 ```
 napi-zig new <name> [--napi-path <dir>]   scaffold a project (with a CI workflow)
-napi-zig build [--target <id>]... [--all] build <name>.<target>.node + index.d.ts
+napi-zig build [--target <id>]... [--all] build <name>.<target>.node + index.d.ts (+ index.mjs)
+napi-zig build --watch [--run <cmd>]      rebuild on every change (experimental)
 napi-zig artifacts [--out-dir <dir>] [--clean]  create npm/<target>/ packages
 napi-zig publish [--dry-run]              npm publish the platform packages, then the main one
                                           (skips what is already on the registry: run it again
@@ -69,7 +70,9 @@ Browsers and bundlers (1.7; stable from 1.8): each wasm package also carries
 an asset), instantiates it on import and exports
 `load(options)` for more instances (`wasm`, `wasi`, `context`; threaded also
 `memory`, `worker` (1.15), `reuseWorker`, `onCreateWorker`). The package's `exports` map
-sends Node.js, Bun and Deno (condition `node`) to the CommonJS loader and
+sends Node.js, Bun and Deno (condition `node`) to the CommonJS loader (for
+an import, from 1.18, through `<name>.<target>.node.mjs`, which exports the
+addon's exports by name) and
 browsers and bundlers (`browser`, `import`) to the ES module. A minimal
 WASI (console, clocks, random bytes, no files) is built in; pass a full one
 as `wasi` if the addon needs it. The threaded flavour starts each thread as
@@ -78,7 +81,8 @@ a module worker (`<name>.<target>.browser-worker.mjs`), needs
 same-origin` and `Cross-Origin-Embedder-Policy: require-corp` - and should
 be imported in a worker, as the page's main thread may not block. New
 projects get a `browser.mjs` that re-exports a wasm package and an
-`exports` map that keeps Node.js on `index.js`; from 1.8 `artifacts` points
+`exports` map that keeps Node.js on `index.js` (through `index.mjs` for an
+import, 1.18); from 1.8 `artifacts` points
 it at `wasm32-wasi` if that is in `napi.targets`, else at
 `wasm32-wasi-threads` (a line edited by hand is left alone). Tested in
 Chromium, Firefox and WebKit, and (1.15) in apps built with Vite, webpack,
@@ -100,13 +104,74 @@ every condition of every export has its declarations, for TypeScript's
 the wasm package's CommonJS loader gets `<name>.<target>.d.cts` (the
 addon's declarations again), and the main package's `browser.mjs` gets
 `browser.d.mts` (its default export and `load()`, and `index.js`'s
-exports), which `new` writes and `artifacts` adds to older projects. And since an
+exports), which `new` writes and `artifacts` adds to older projects. From
+1.18 named imports work in Node.js, Bun and Deno too (`import { sum } from
+'my-addon'`; before, only the default export did, as Node.js cannot see the
+names of `index.js`'s exports, which it sets at run time): an import there
+gets `index.mjs`, which `build` and `artifacts` write from the names in the
+build's `index.d.ts` (exporting each, and the addon as the default export),
+with `index.d.mts` for TypeScript; each wasm package gets the same for its
+loader (`<name>.<target>.node.mjs`). `artifacts` moves a 1.17 project's
+`exports` to it while `index.js` and the `"."` export are still the
+generated ones, and adds `typesVersions` for TypeScript's `node10`
+resolution, which reads no `exports`. And since an
 app installed with pnpm cannot import the wasm package (a dependency of the
 main package, not its own), `artifacts` (1.16) writes re-exports of them into
 the main package - `wasm/<target>/`, exported as `<package>/<target>`,
 `<package>/<target>/load`, `/wasm` and `/worker` - adding the subpaths to
 its `exports` map where missing and `wasm` to `files`. See "Bundlers" in
 docs/API.md.
+
+## Rebuilding on changes
+
+`napi-zig build --watch` (1.18, experimental) keeps running and rebuilds
+whenever something the build reads changes:
+
+```sh
+napi-zig build --watch --debug --run "node --test"
+```
+
+It runs `zig build --watch`, so Zig decides what to watch - exactly the
+files its build graph reads: your sources, `build.zig`, the napi package,
+`@embedFile`d files - and keeps its cache warm; a change to one function
+rebuilds in a few seconds. After each successful build the CLI writes the
+same files as `napi-zig build` (`<name>.<target>.node` and `index.d.ts`;
+for a wasm target the `.wasm`, its loaders and declarations), and prints
+one line per build:
+
+```
+napi-zig: [10:42:07] building linux-x64-gnu
+napi-zig: [10:42:10] build ok: linux-x64-gnu (2.8s), wrote my-addon.linux-x64-gnu.node
+napi-zig: [10:42:15] build failed: linux-x64-gnu (0.1s): src/lib.zig:6:18: error: expected ';' after statement
+```
+
+Zig's own error output comes above a failure line; the files of the last
+good build stay, and the next change is built as usual. Ctrl+C stops it.
+
+- It builds the host platform (Zig's `native` target, as `napi-zig build`
+  does), or each `--target` given - one `zig build --watch` per target,
+  wasm targets included. Not `--all`, nor `darwin-universal` (watch
+  `darwin-x64` or `darwin-arm64`). `--debug`, `--optimize`, `--out-dir` and
+  the arguments after `--` work as for `build`.
+- `--run <cmd>` runs a shell command after each build that changed the
+  outputs (and after the first), such as `--run "node --test"` or a server.
+  A run still going is stopped first (with what it started: it runs in a
+  process group of its own), so the addon is never replaced under a
+  process that has it loaded.
+- Where `zig build --watch` cannot run - a platform Zig has no watcher for,
+  or one it cannot start, such as Linux before 5.17 (fanotify) - the CLI
+  says so and watches the project's own files (`*.zig`, `*.zon`, C sources;
+  not a napi package outside the project) with `fs.watch`, running a plain
+  `zig build` after each change. `NAPI_ZIG_WATCH=node` picks that mode.
+  When `build.zig` itself stops compiling, Zig cannot watch either: the CLI
+  starts it again on the next change to the project's files.
+
+New projects (1.18) have it as `npm run dev`:
+`"dev": "napi-zig build --watch --debug --run \"node --test\""`.
+
+The CLI's tests drive a real project through a change, a compile error and
+its fix, in both modes, on Linux and macOS. Zig's watcher works on Windows
+as well, but the loop is not tested there yet.
 
 ## Checking the setup
 

@@ -30,7 +30,7 @@ target.
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon
 cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.17.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.18.0
 npm install
 ```
 
@@ -46,8 +46,9 @@ my-addon/
 ├── build.zig              napi.addAddon(...)
 ├── build.zig.zon          phụ thuộc napi
 ├── index.js               loader: chọn binary theo nền tảng
+├── index.d.mts            kiểu của index.mjs, điểm vào ES module do lệnh build ghi
 ├── browser.mjs            điểm vào cho trình duyệt và bundler (WebAssembly)
-├── test/index.test.js     test với node:test
+├── test/                  test với node:test (require và import)
 ├── package.json           "napi": { "name", "targets" }, các script
 └── .github/workflows/ci.yml   build mọi target, test trên từng OS, publish khi có tag
 ```
@@ -106,14 +107,23 @@ npm run build          # napi-zig build: tối ưu, cho máy hiện tại
 npm run build:debug    # napi-zig build --debug: có kiểm tra an toàn và debug info
 ```
 
-Lệnh này ghi `my-addon.<target>.node` (ví dụ `my-addon.linux-x64-gnu.node`)
-và `index.d.ts` cạnh `package.json`. `index.js` nạp binary của nền tảng hiện
-tại:
+Lệnh này ghi `my-addon.<target>.node` (ví dụ `my-addon.linux-x64-gnu.node`),
+`index.d.ts` và `index.mjs` cạnh `package.json`. `index.js` nạp binary của
+nền tảng hiện tại:
 
 ```js
 const addon = require('my-addon') // hoặc require('.') trong chính project
 addon.sum(2, 3)            // 5
 await addon.fib(30)        // 832040
+```
+
+Từ một ES module, import theo tên, hoặc lấy cả addon qua default export -
+`index.mjs` export lại từng export của `index.js` theo tên:
+
+```js
+import addon, { sum, fib } from 'my-addon'
+sum(2, 3)                  // 5
+await fib(30)              // 832040
 ```
 
 và `index.d.ts` mô tả nó:
@@ -144,7 +154,10 @@ npm test    # node --test
 ```
 
 `test/index.test.js` dùng `node:test`; thêm test của bạn bên cạnh. Vòng lặp
-sửa-build-test thường là `npm run build:debug && npm test`.
+sửa-build-test thường là `npm run build:debug && npm test`, hoặc để
+`npm run dev` (`napi-zig build --watch --debug --run "node --test"`, thử
+nghiệm, 1.18) làm việc đó: nó build lại mỗi khi file nguồn thay đổi và chạy
+test sau mỗi lần build, cho đến khi bấm Ctrl+C.
 
 ## 5. Build mọi nền tảng
 
@@ -176,9 +189,9 @@ file cho cả hai kiến trúc Mac) và hai target WebAssembly `wasm32-wasi`,
 ## 6. Publish kèm gói binary cho từng nền tảng
 
 Bố cục giống các addon prebuilt phổ biến: gói chính chứa `index.js`,
-`index.d.ts` và `browser.mjs`; mỗi nền tảng là một gói nhỏ
-`<name>-<target>` trong `optionalDependencies`, nên npm chỉ cài đúng gói
-khớp với máy người dùng.
+`index.mjs`, các file khai báo kiểu và `browser.mjs`; mỗi nền tảng là một
+gói nhỏ `<name>-<target>` trong `optionalDependencies`, nên npm chỉ cài
+đúng gói khớp với máy người dùng.
 
 ```sh
 npx napi-zig artifacts          # npm/<target>/package.json (os, cpu, libc) + optionalDependencies
@@ -212,7 +225,7 @@ CLI chỉ điều khiển `zig build`. Để thêm addon vào một project Zig 
 fetch package rồi gọi `addAddon` trong `build.zig`:
 
 ```sh
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.17.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.18.0
 ```
 
 ```zig

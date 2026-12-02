@@ -106,7 +106,7 @@ xem [docs/API.md](docs/API.md#supported-versions)).
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon
 cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.17.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.18.0
 npm install
 npm run build        # -> my-addon.<platform>.node + index.d.ts
 npm test
@@ -118,7 +118,7 @@ workflow GitHub Actions (build mọi nền tảng, test, publish).
 ### Tự cấu hình
 
 ```sh
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.17.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.18.0
 ```
 
 `build.zig`:
@@ -499,7 +499,7 @@ thread JS: phần dùng chung phải qua atomic hoặc khoá. `.d.ts`: class
 `ret` nhận kiểu khác giá trị cuối) với các member của giao thức. Ví dụ: `Fib`,
 `Letters` trong `examples/class`, `Inbox` trong `examples/async`.
 
-Từ 1.15 (thử nghiệm) generator class dùng được với `napi_extends` ở cả hai phía:
+Từ 1.15 (ổn định từ 1.18) generator class dùng được với `napi_extends` ở cả hai phía:
 
 ```zig
 /// Class thường kế thừa generator class: thừa hưởng giao thức của Fib.
@@ -790,7 +790,7 @@ lại hàm. Waker gọi muộn (sau khi task xong) là vô hại, nên có thể
 ở nơi gọi. Ví dụ: `latchWait` trong `examples/async`, `gateWait` trong
 `examples/wasm-threads`.
 
-**Không cần tự giữ waker (1.15, thử nghiệm).** `napi.Latch(T)` là sự kiện một
+**Không cần tự giữ waker (1.15; ổn định từ 1.18).** `napi.Latch(T)` là sự kiện một
 lần mang theo giá trị: `set` từ thread bất kỳ, `task()` là `napi.Async(T)` chờ
 nó mà không giữ thread, `poll(waker)` cho hàm work hay bước stream của bạn,
 `wait` / `timedWait` cho thread native. `napi.Channel(T)` là hàng đợi có giới
@@ -1043,6 +1043,10 @@ thao tác mỗi giây (trung vị):
 | `await addAsync(1, 2)` | 36.8k | 37.2k | 36.4k |
 | thread-safe function, mỗi lần gọi | 1.7M | 1.8M | 1.3M |
 
+`for await` trên một async iterator (1000 item, mỗi bước chạy trên thread
+pool) từ 1.18 đạt khoảng 260k item mỗi giây dưới Node.js (1.17: khoảng 33k;
+napi-rs 3: khoảng 28k) - xem bench/README.md.
+
 Chi phí gọi hàm cách C viết tay khoảng 30% (napi-zig kiểm tra kiểu/khoảng
 giá trị của mọi đối số) và nhanh hơn hoặc ngang napi-rs 3 ở hầu hết các
 workload (ngoại lệ: xem bench/README.md).
@@ -1114,8 +1118,9 @@ phần API **ổn định** (quy ước export, bảng ánh xạ kiểu, các ki
 1.4 gồm cả stream, `Typed`, generic class, getter/setter tĩnh; từ 1.5 duplex
 đồng thời, `interface X<T>` chung, delay-load trên Windows -, `addAddon`,
 dynamic host binding, Bun và Deno, WebAssembly (từ 1.5), lệnh CLI) và phần
-**thử nghiệm** (`napi_extends` với generator class, `napi.Latch(T)` /
-`napi.Channel(T)` của 1.15; `napi-sys`, API typegen). Từ 1.16
+**thử nghiệm** (`napi-sys`, API typegen). Từ 1.18 `napi.Latch(T)` /
+`napi.Channel(T)` và `napi_extends` với generator class (đều từ 1.15) là ổn
+định; từ 1.16
 `napi.InstanceData(T)` là ổn định; từ 1.15 generator class (`napi_iterator`) là ổn định; từ 1.13
 `throw()` của `napi.AsyncIterator` là ổn định; từ 1.12 `napi.ReadableStream` là ổn định; từ 1.11 `napi_union`, `napi_members` cho object thường, stack của nơi gọi
 trong lỗi `napi.Async`, `napi.defineClass` / `napi.defineProperties` /
@@ -1189,6 +1194,18 @@ và bản trình duyệt của gói wasm. Lịch sử thay đổi:
   lớn nên viết bằng `@Vector` (xem `examples/buffer`, nhanh hơn ~6 lần).
 
 ## Lộ trình
+
+1.18: `for await` trên `napi.AsyncIterator` (và generator class `.async`,
+`napi.ReadableStream`) nhanh hơn nhiều lần khi bên dùng lấy item ngay: thread
+pool vừa chạy xong một bước chờ bước kế tiếp tới 50 µs (quay vòng, có giới
+hạn) thay vì trả thread về pool, nên bước sau không phải đi qua hàng đợi của
+pool và kết quả về tới thread JS trước khi nó ngủ (khoảng 8 lần số item mỗi
+giây dưới Node.js, 2,5 lần dưới Bun); `napi.Latch(T)` / `napi.Channel(T)` và
+`napi_extends` với generator class lên mức ổn định; `import { sum } from
+'my-addon'` chạy được trên Node.js, Bun và Deno (CLI sinh `index.mjs` export
+từng tên) và `moduleResolution: node10` thấy kiểu của các subpath;
+`napi-zig build --watch [--run <lệnh>]` build lại mỗi khi code đổi (thử
+nghiệm), dự án mới có sẵn `npm run dev`.
 
 1.17: `napi.Iterator` nhanh hơn khoảng 20% (ngang generator class đồng bộ);
 gói wasm và gói chính có kiểu TypeScript đúng ở mọi chế độ resolution (NodeNext,
@@ -1362,7 +1379,7 @@ reflects over the root file's `pub` declarations at comptime:
   function of a `napi.Async` task or (1.8) a `napi.spawnOnPool` job -
   with the wakers kept for you by `napi.Latch(T)` (a one-shot event with
   a value) and `napi.Channel(T)` (a bounded queue whose receiver is an
-  async iterator; both 1.15, experimental; their blocking waits fail with
+  async iterator; both 1.15, stable from 1.18; their blocking waits fail with
   `error.WouldDeadlock` on a JS thread from 1.16); a
   thread-safe function whose signature returns a value can be called and
   waited for (1.8: `callWait`, or `start` and then `wait` / `timedWait` /
@@ -1397,7 +1414,7 @@ reflects over the root file's `pub` declarations at comptime:
   inherits `%AsyncIteratorPrototype%` from 1.13, where the host's
   `ReadableStream` leads to it), and an async generator's hooks run on
   the thread pool, one step at a time, like an `AsyncIterator`'s; from
-  1.15 (experimental) they extend and are extended with `napi_extends`,
+  1.15 (stable from 1.18) they extend and are extended with `napi_extends`,
 - structs marked `pub const napi_namespace = true;` (1.9) become nested
   objects (`export declare namespace` in the `.d.ts`; a namespace can also
   be a function),
@@ -1424,7 +1441,7 @@ Quick start:
 
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon && cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.17.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.18.0
 npm install && npm run build && npm test
 ```
 
@@ -1524,7 +1541,20 @@ are copies (written back when the call returns), Node-API errors name only
 the status, and each load is a separate instance (see
 [docs/API.md](docs/API.md#webassembly)).
 
-**Roadmap.** Done in 1.17: `napi.Iterator` is about 20% faster (level
+**Roadmap.** Done in 1.18: `for await` over a `napi.AsyncIterator` (and
+an `.async` generator class, a `napi.ReadableStream`) is several times
+faster when the consumer asks for items as they come: the pool thread
+that ran a step waits up to 50 us (spinning, bounded) for the next one
+instead of going back to the pool, so the step skips the pool's queue and
+its result reaches the JS thread before it sleeps (about 8x the items
+per second under Node.js, 2.5x under Bun); `napi.Latch(T)` /
+`napi.Channel(T)` and `napi_extends` with generator classes are stable;
+`import { sum } from 'my-addon'` works at run time in Node.js, Bun and
+Deno (the CLI writes an `index.mjs` exporting each name) and
+`moduleResolution: node10` sees the subpaths' types;
+`napi-zig build --watch [--run <cmd>]` rebuilds on every change
+(experimental), and new projects get `npm run dev`.
+Done in 1.17: `napi.Iterator` is about 20% faster (level
 with a sync generator class); the wasm packages and the main package have
 correct TypeScript types in every resolution mode (NodeNext, Node16,
 Bundler; ESM and CJS; npm and pnpm layouts); the CLI gains

@@ -237,23 +237,32 @@ Node.js's.
 From 1.17 every export of the main package and of the wasm packages has
 declarations for each of its conditions, so they resolve with
 `"moduleResolution": "node16"`, `"nodenext"` and `"bundler"`, from ES
-modules and CommonJS files, in npm's and pnpm's `node_modules` layouts:
+modules and CommonJS files, in npm's and pnpm's `node_modules` layouts -
+and from 1.18 with `"node10"` (classic `"node"`), which reads no
+`exports`: `artifacts` lists the subpaths in `typesVersions`.
 
-| Import | `node16` / `nodenext` | `bundler` |
-| --- | --- | --- |
-| `my-addon` | the addon (`index.d.ts`) | the browser entry: `import addon, { load } from 'my-addon'`, and `index.js`'s exports |
-| `my-addon-wasm32-wasi` | the addon, as the CommonJS loader exports it (`<name>.<target>.d.cts`) | the browser entry: default export and `load()` |
-| `my-addon/<target>`, `my-addon/<target>/load`, `/wasm`, `/worker` | ES modules (from CommonJS: `await import(...)`) | the same |
+| Import | `node16` / `nodenext` | `bundler` | `node10` |
+| --- | --- | --- | --- |
+| `my-addon` | the addon: by name and as the default export (`index.d.mts`), or `require()`d (`index.d.ts`) | the browser entry: `import addon, { load } from 'my-addon'`, and `index.js`'s exports | `index.d.ts` |
+| `my-addon-wasm32-wasi` | the addon, as the CommonJS loader exports it: by name and as the default export, or `require()`d (`<name>.<target>.d.cts`) | the browser entry: default export and `load()` | the `.d.cts` |
+| `my-addon/<target>`, `my-addon/<target>/load`, `/wasm`, `/worker` | ES modules (from CommonJS: `await import(...)`) | the same | the same |
 
-In a Node.js program, import the addon's default export
-(`import addon from 'my-addon'`): TypeScript accepts named imports from a
-CommonJS module, but Node.js cannot see the names of an addon's exports.
-A Node.js program compiled with `"moduleResolution": "bundler"` gets only
-`index.d.ts` with `"customConditions": ["node"]`.
+In Node.js, Bun and Deno, named imports work when the program runs too
+(1.18): `import { sum, Counter } from 'my-addon'` loads `index.mjs`, which
+exports each of the addon's exports by name (and the addon as the default
+export). `napi-zig build` writes it from the names in the build's
+`index.d.ts`, and `artifacts` again before publishing; a wasm package does
+the same for its loader. (Before 1.18, only `import addon from 'my-addon'`
+worked there: `index.js` sets `module.exports` at run time, so Node.js
+cannot see the names.) A Node.js program compiled with
+`"moduleResolution": "bundler"` gets only `index.d.ts` with
+`"customConditions": ["node"]`.
 
-`napi-zig new` writes `browser.d.mts` next to `browser.mjs`; for a project
-made before 1.17, `napi-zig artifacts` adds it and updates the `"."`
-export of `package.json`, as long as both are still the generated ones.
+`napi-zig new` writes `browser.d.mts` next to `browser.mjs`, and
+`index.d.mts` next to `index.js`; for a project made before 1.17 (or
+1.18), `napi-zig artifacts` adds them and updates the `"."` export of
+`package.json`, as long as it and `browser.mjs` (or `index.js`) are still
+the generated ones.
 
 The working setups are in
 [`tests/bundlers/`](https://github.com/hunghg255/napi-zig/tree/main/tests/bundlers).
