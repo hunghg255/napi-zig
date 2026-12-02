@@ -5,6 +5,30 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
+## [Unreleased]
+
+### Changed
+
+- **`napi.Iterator`'s `next` no longer checks the type tag on every
+  step**, which made it about 20% slower than a sync generator class's.
+  Each iterator's `next` function now carries the iterator's state as its
+  data, and when the object it is called on wraps that very state - only
+  its own object can - the step goes ahead without the tag check (a
+  private property lookup of its own). Any other receiver - another
+  iterator's `next` borrowed with `a.next.call(b)`, a foreign or
+  non-iterator object - is checked by type tag as before, with the same
+  errors. The function holds the state too (so its data cannot dangle
+  when it outlives its object), while `deinit` still runs when the
+  iterator object is collected. A step also no longer sets up an arena
+  unless `next` takes an `Allocator`, and fetches `undefined` only for
+  the end. `for (countTo(1000))`: 3.45M -> 4.11M items/s under Node.js 22
+  (+20%, now level with a generator class), +5% under Bun 1.4.4;
+  `countTo(10)`, where creating the iterator weighs more, +13% and +3%
+  (medians of 40 rounds alternating both builds in one process). The
+  async iterator's JS-thread work was left as it is: a step costs a
+  round trip to the thread pool (~30 us) and the tag check is lost in it
+  (`for await (range(1000))` unchanged within 1%).
+
 ## [1.16.0]
 
 ### Added
