@@ -5,6 +5,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, re
 import { tmpdir } from 'node:os'
 import { dirname, join, parse, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
 import * as zlib from 'node:zlib'
 import { crc32, fingerprint, zigName } from '../lib/new.mjs'
 import { buildsNative, optimizeMode, zigBuildArgs } from '../lib/build.mjs'
@@ -14,6 +15,7 @@ import { isPublished, npmCommand } from '../lib/publish.mjs'
 import { wasmMemoryImport } from '../lib/wasm-memory.mjs'
 import { MAIN_ENTRY } from '../lib/artifacts.mjs'
 import { typecheckBrowserApp } from '../../tests/typecheck.mjs'
+import { typecheckMatrix, untar } from './type-matrix.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const cli = resolve(here, '..', 'bin', 'napi-zig.mjs')
@@ -638,16 +640,7 @@ process.exit(1)
 
     const consumer = join(tmp, 'consumer')
     const modules = join(consumer, 'node_modules')
-    const install = (file, name) => {
-      const dir = join(modules, name)
-      mkdirSync(dir, { recursive: true })
-      // (Relative paths: GNU tar reads C:\... as a remote host.)
-      const untar = spawnSync('tar', ['-xzf', relative(dirname(file), file), '-C', relative(dirname(file), dir), '--strip-components=1'], {
-        cwd: dirname(file),
-        encoding: 'utf8',
-      })
-      assert.equal(untar.status, 0, untar.stderr)
-    }
+    const install = (file, name) => untar(file, join(modules, name))
     install(main.file, '@acme/hello-zig')
     install(wasmPacks['wasm32-wasi'].file, '@acme/hello-zig-wasm32-wasi')
     install(wasmPacks['wasm32-wasi-threads'].file, '@acme/hello-zig-wasm32-wasi-threads')
@@ -658,6 +651,45 @@ process.exit(1)
     cpSync(join(here, 'types', 'wasm-usage.ts'), join(consumer, 'wasm-usage.ts'))
     const diagnostics = await typecheckBrowserApp(join(consumer, 'wasm-usage.ts'))
     if (diagnostics !== null) assert.deepEqual(diagnostics, [])
+
+    // Every export of every package, under each resolution mode, from an ES
+    // module app and a CommonJS one, laid out by npm and by pnpm (1.17).
+    const packages = {
+      '@acme/hello-zig': main.file,
+      '@acme/hello-zig-wasm32-wasi': wasmPacks['wasm32-wasi'].file,
+      '@acme/hello-zig-wasm32-wasi-threads': wasmPacks['wasm32-wasi-threads'].file,
+      ...Object.fromEntries(emnapi.map((dir) => [relative(join(repo, 'node_modules'), dir).replaceAll('\\', '/'), dir])),
+    }
+    const matrix = await typecheckMatrix(join(tmp, 'type-matrix'), packages, '@acme/hello-zig')
+    if (matrix !== null) {
+      for (const [mode, found] of Object.entries(matrix)) assert.deepEqual(found, [], mode)
+    }
+    // And what arethetypeswrong makes of the packages, where it is installed
+    // (npm install at the repository root). Not problems here: named imports
+    // of a CommonJS module from an ES module (TypeScript allows them, Node.js
+    // cannot see the names of an addon's exports: import the default export),
+    // require() of the browser modules (ES modules; import() them), and the
+    // main package's browser entry (an ES module with a default export)
+    // standing for index.js with a bundler's resolution, which has no
+    // "browser" condition: bundlers for the web load browser.mjs.
+    const attw = (() => {
+      try {
+        return createRequire(join(repo, 'package.json')).resolve('@arethetypeswrong/cli/package.json')
+      } catch {
+        return null
+      }
+    })()
+    if (attw) {
+      const bin = join(dirname(attw), JSON.parse(readFileSync(attw, 'utf8')).bin.attw)
+      for (const file of Object.values(packages).filter((source) => source.endsWith('.tgz'))) {
+        const run = spawnSync(
+          process.execPath,
+          [bin, '--format', 'ascii', '--no-emoji', '--no-color', '--profile', 'node16', '--ignore-rules', 'named-exports', 'cjs-resolves-to-esm', 'false-export-default', '--', file],
+          { encoding: 'utf8', timeout: 120_000 },
+        )
+        assert.equal(run.status, 0, `${run.stdout}${run.stderr}`)
+      }
+    }
 
     const use = (code) => {
       const run = spawnSync(process.execPath, ['-e', code], { cwd: consumer, encoding: 'utf8', timeout: 60_000 })

@@ -52,3 +52,45 @@ export async function typecheckBrowserApp(usageFile) {
     return where + ts.flattenDiagnosticMessageText(d.messageText, '\n')
   })
 }
+
+// The module settings a TypeScript project resolves an installed package
+// with: Node.js's resolution (the "node" condition, then "import" or
+// "require" by the format of the importing file) and a bundler's ("import",
+// or "require" for `import x = require()` with "module": "preserve").
+// `cjs`: whether CommonJS files take part (`import x = require()` is an
+// error under "module": "esnext"); `node`: whether the "node" condition
+// applies.
+//
+// The declarations of the installed packages are type-checked too (no
+// skipLibCheck), with the DOM's types (the browser modules' need them, as
+// do emnapi's) - except under node16: a Node.js project as `tsc --init`
+// sets one up (skipLibCheck, Node.js's types alone), which must compile all
+// the same.
+const lib = ['lib.es2022.d.ts', 'lib.dom.d.ts']
+export const RESOLUTION_MODES = {
+  node16: { cjs: true, node: true, options: (ts) => ({ module: ts.ModuleKind.Node16, moduleResolution: ts.ModuleResolutionKind.Node16, lib: ['lib.es2022.d.ts'], types: ['node'], skipLibCheck: true }) },
+  nodenext: { cjs: true, node: true, options: (ts) => ({ module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, lib, types: ['node'] }) },
+  bundler: { cjs: false, node: false, options: (ts) => ({ module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, lib, types: [] }) },
+  'bundler-preserve': { cjs: true, node: false, options: (ts) => ({ module: ts.ModuleKind.Preserve, moduleResolution: ts.ModuleResolutionKind.Bundler, lib, types: [] }) },
+}
+
+// Compiles `files` (whose format - ES module or CommonJS - follows from
+// the package.json files around them, as Node.js decides it) with the
+// settings of RESOLUTION_MODES[mode]. Resolves like typecheck().
+export async function typecheckWith(mode, files) {
+  const ts = await import('typescript').then((m) => m.default, () => null)
+  if (!ts) return null
+
+  const program = ts.createProgram(files, {
+    strict: true,
+    noEmit: true,
+    skipLibCheck: false,
+    target: ts.ScriptTarget.ES2022,
+    typeRoots: [join(root, 'node_modules', '@types')],
+    ...RESOLUTION_MODES[mode].options(ts),
+  })
+  return ts.getPreEmitDiagnostics(program).map((d) => {
+    const where = d.file ? `${d.file.fileName}:${d.file.getLineAndCharacterOfPosition(d.start).line + 1} ` : ''
+    return where + ts.flattenDiagnosticMessageText(d.messageText, '\n')
+  })
+}
