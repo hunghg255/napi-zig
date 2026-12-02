@@ -106,7 +106,7 @@ xem [docs/API.md](docs/API.md#supported-versions)).
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon
 cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.16.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.17.0
 npm install
 npm run build        # -> my-addon.<platform>.node + index.d.ts
 npm test
@@ -118,7 +118,7 @@ workflow GitHub Actions (build mọi nền tảng, test, publish).
 ### Tự cấu hình
 
 ```sh
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.16.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.17.0
 ```
 
 `build.zig`:
@@ -1190,6 +1190,13 @@ và bản trình duyệt của gói wasm. Lịch sử thay đổi:
 
 ## Lộ trình
 
+1.17: `napi.Iterator` nhanh hơn khoảng 20% (ngang generator class đồng bộ);
+gói wasm và gói chính có kiểu TypeScript đúng ở mọi chế độ resolution (NodeNext,
+Node16, Bundler; ESM và CJS; npm và pnpm); CLI có `napi-zig version` (nâng/đồng
+bộ version của gói chính và các gói `npm/<target>/`) và `napi-zig doctor`
+(kiểm tra môi trường build/release), đều thử nghiệm; bảng benchmark chạy lại
+với napi-rs 3.
+
 1.16: `napi.InstanceData(T)` lên mức ổn định; các hàm chờ chặn của
 `napi.Latch(T)` / `napi.Channel(T)` gọi trên thread JS trả về
 `error.WouldDeadlock` thay vì treo; task không tạo được (hết bộ nhớ) giải
@@ -1417,7 +1424,7 @@ Quick start:
 
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon && cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.16.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.17.0
 npm install && npm run build && npm test
 ```
 
@@ -1517,7 +1524,14 @@ are copies (written back when the call returns), Node-API errors name only
 the status, and each load is a separate instance (see
 [docs/API.md](docs/API.md#webassembly)).
 
-**Roadmap.** Done in 1.16: `napi.InstanceData(T)` is stable; the
+**Roadmap.** Done in 1.17: `napi.Iterator` is about 20% faster (level
+with a sync generator class); the wasm packages and the main package have
+correct TypeScript types in every resolution mode (NodeNext, Node16,
+Bundler; ESM and CJS; npm and pnpm layouts); the CLI gains
+`napi-zig version` (bump or sync the main and `npm/<target>/` packages)
+and `napi-zig doctor` (diagnose a build and release setup), both
+experimental; the benchmark tables are regenerated against napi-rs 3.
+Done in 1.16: `napi.InstanceData(T)` is stable; the
 blocking waits of `napi.Latch(T)` / `napi.Channel(T)` fail with
 `error.WouldDeadlock` on a JS thread instead of hanging; a task that
 cannot be made (out of memory) releases the handles it was given
