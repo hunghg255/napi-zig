@@ -537,11 +537,29 @@ pub fn Async(comptime T: type) type {
 
         /// Schedules `func(args...)` on the thread pool. Call it from an
         /// exported function and return the result.
+        ///
+        /// Handles in `args` that a task owns (`napi_task_owned`: a
+        /// `napi.Latch`, `napi.Channel`, `napi.ReadableStreamReader`...)
+        /// are the task's from here on, whatever happens: if the task
+        /// cannot be made (out of memory; the promise then rejects with
+        /// `OutOfMemory`), they are released at once (1.16; leaked
+        /// before), as they are when it ends.
         pub fn spawn(comptime func: anytype, args: anytype) Self {
             const J = Job(func, @TypeOf(args));
-            const job = config.allocator.create(J) catch return .{ .task = null };
+            const job = config.allocator.create(J) catch {
+                var owned = args;
+                releaseOwned(&owned);
+                return .{ .task = null };
+            };
             job.* = .{ .task = .{ .vtable = &J.vtable }, .args = args, .result = undefined };
             return .{ .task = &job.task };
+        }
+
+        /// Releases the handles in `args` that a task owns.
+        fn releaseOwned(args: anytype) void {
+            inline for (0..args.*.len) |i| {
+                if (comptime convert.hasHook(@TypeOf(args.*[i]), "napi_task_owned")) args.*[i].deinit();
+            }
         }
 
         /// Ties the task to an `AbortSignal`: aborting rejects the promise
@@ -694,9 +712,7 @@ pub fn Async(comptime T: type) type {
                     const job: *J = @alignCast(@fieldParentPtr("task", task));
                     // Handles the task owns (`napi.ReadableStreamReader`)
                     // go with it.
-                    inline for (0..job.args.len) |i| {
-                        if (comptime convert.hasHook(@TypeOf(job.args[i]), "napi_task_owned")) job.args[i].deinit();
-                    }
+                    releaseOwned(&job.args);
                     config.allocator.destroy(job);
                 }
             };

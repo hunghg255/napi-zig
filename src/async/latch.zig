@@ -29,7 +29,8 @@
 //! function, an `AsyncIterator`'s `next`, a `Sink`'s `write`... - `poll`s
 //! it: `.pending` registers the waker, which `set` wakes. `task()` is
 //! such an `Async` task, ready made. A native thread blocks with `wait` /
-//! `timedWait` instead. The first `set` wins and the value is kept: a
+//! `timedWait` instead; on a JS thread they fail with `WouldDeadlock`
+//! (1.16), as a thread-safe function's `callWait` does. The first `set` wins and the value is kept: a
 //! latch does not reset, and whoever polls or waits after it was set gets
 //! the value at once.
 //!
@@ -44,6 +45,7 @@ const waker_mod = @import("waker.zig");
 const Waker = waker_mod.Waker;
 const Poll = waker_mod.Poll;
 const Async = @import("work.zig").Async;
+const live = @import("../core/env.zig").live;
 
 /// What the blocking forms wait with: napi-zig's threads are not tasks of
 /// an `Io` instance; the futexes of the process-wide one work from any
@@ -154,15 +156,21 @@ pub fn Latch(comptime T: type) type {
             if (shared.wakers.items.len == 0) shared.wakers.clearAndFree(config.allocator);
         }
 
-        /// Blocks the calling thread until the latch is set. Not on a JS
-        /// thread whose JS would set it.
-        pub fn wait(self: Self) T {
+        /// Blocks the calling thread until the latch is set. On a JS
+        /// thread it fails with `WouldDeadlock` instead, set or not (1.16;
+        /// blocked before): whatever sets the latch may need that thread -
+        /// a JS call, a task's completion, a waker - and blocking the
+        /// event loop is never right there (`poll` or `task()` wait
+        /// without it; `get` reads without waiting).
+        pub fn wait(self: Self) error{WouldDeadlock}!T {
+            if (live.isJsThread()) return error.WouldDeadlock;
             self.shared.event.waitUncancelable(io);
             return self.get().?;
         }
 
         /// `wait`, giving up after `timeout_ns` nanoseconds.
-        pub fn timedWait(self: Self, timeout_ns: u64) error{Timeout}!T {
+        pub fn timedWait(self: Self, timeout_ns: u64) error{ Timeout, WouldDeadlock }!T {
+            if (live.isJsThread()) return error.WouldDeadlock;
             self.shared.event.waitTimeout(io, .{ .duration = .{
                 .raw = .fromNanoseconds(@intCast(timeout_ns)),
                 .clock = .awake,

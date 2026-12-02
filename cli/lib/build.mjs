@@ -4,7 +4,7 @@ import { loadProject } from './project.mjs'
 import { DEFAULT_GLIBC, androidLibcFile, androidNdk, binaryName, findTarget, hostTargetId, zigTriple } from './targets.mjs'
 import { createUniversal } from './macho.mjs'
 import { run, zigExe } from './exec.mjs'
-import { wasmLoaderFiles } from './wasm.mjs'
+import { addonTypesName, wasmLoaderFiles } from './wasm.mjs'
 
 const OPTIMIZE_MODES = { debug: 'debug', safe: 'safe', fast: 'fast', small: 'small' }
 // Spellings used by Zig before 0.17.
@@ -111,7 +111,12 @@ export function build(options) {
       }
 
       const dts = join(prefix, project.dts)
-      if (existsSync(dts)) copyFileSync(dts, join(outDir, project.dts))
+      if (existsSync(dts)) {
+        copyFileSync(dts, join(outDir, project.dts))
+        // The declarations of this very build, for the wasm package: those
+        // of its browser modules refer to them (`artifacts` copies them).
+        if (target.wasm) copyFileSync(dts, join(outDir, addonTypesName(project.addonName, target)))
+      }
     } finally {
       rmSync(prefix, { recursive: true, force: true })
     }

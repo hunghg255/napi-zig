@@ -29,3 +29,26 @@ export async function typecheck(usageFile, moduleName, dtsPath) {
     return where + ts.flattenDiagnosticMessageText(d.messageText, '\n')
   })
 }
+
+// Compiles `usageFile` as a browser app's sources are: its imports resolved
+// from the node_modules around it the way bundlers resolve them (the
+// "types" and "import" conditions of exports maps), with the DOM's types
+// and none of Node.js's. Resolves like typecheck().
+export async function typecheckBrowserApp(usageFile) {
+  const ts = await import('typescript').then((m) => m.default, () => null)
+  if (!ts) return null
+
+  const program = ts.createProgram([usageFile], {
+    strict: true,
+    noEmit: true,
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'],
+    types: [],
+  })
+  return ts.getPreEmitDiagnostics(program).map((d) => {
+    const where = d.file ? `${d.file.fileName}:${d.file.getLineAndCharacterOfPosition(d.start).line + 1} ` : ''
+    return where + ts.flattenDiagnosticMessageText(d.messageText, '\n')
+  })
+}

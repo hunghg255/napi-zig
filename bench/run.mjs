@@ -119,6 +119,9 @@ const js = {
   range: async function* range(limit) {
     for (let i = 0; i < limit; i++) yield i
   },
+  countTo: function* countTo(limit) {
+    for (let i = 0; i < limit; i++) yield i
+  },
 }
 
 const implementations = { 'plain JS': js }
@@ -193,6 +196,18 @@ function callsFromThread(m, count) {
 async function sumRange(m, limit) {
   let total = 0
   for await (const n of m.range(limit)) total += n
+  return total
+}
+
+function sumCount(iterable) {
+  let total = 0
+  for (const n of iterable) total += n
+  return total
+}
+
+async function sumAsync(iterable) {
+  let total = 0
+  for await (const n of iterable) total += n
   return total
 }
 
@@ -331,6 +346,32 @@ const workloads = [
     scale: 1000,
     uses: 'range',
     run: (m) => sumRange(m, 1000),
+    expected: 499500,
+  },
+  {
+    name: 'for await (new RangeGen(1000))',
+    note: 'the same through an async generator class (napi-zig only), per item',
+    async: true,
+    scale: 1000,
+    uses: 'RangeGen',
+    run: (m) => sumAsync(new m.RangeGen(1000)),
+    expected: 499500,
+  },
+  {
+    group: 'Iterators',
+    name: 'for (countTo(1000))',
+    note: 'sync iterator (napi.Iterator; JS: function*), per item',
+    scale: 1000,
+    uses: 'countTo',
+    run: (m) => sumCount(m.countTo(1000)),
+    expected: 499500,
+  },
+  {
+    name: 'for (new CountGen(1000))',
+    note: 'the same through a sync generator class (napi-zig only), per item',
+    scale: 1000,
+    uses: 'CountGen',
+    run: (m) => sumCount(new m.CountGen(1000)),
     expected: 499500,
   },
 ]

@@ -79,12 +79,24 @@ projects get a `browser.mjs` that re-exports a wasm package and an
 it at `wasm32-wasi` if that is in `napi.targets`, else at
 `wasm32-wasi-threads` (a line edited by hand is left alone). Tested in
 Chromium, Firefox and WebKit, and (1.15) in apps built with Vite, webpack,
-Rollup and esbuild. Vite (with `worker: { format: 'es' }`) and webpack
+Rollup and esbuild - (1.16) and Parcel, which takes `load()` from
+`<package>/<target>/load` (its dev server and classic workers cannot run
+the browser entry's top-level await). Vite (with `worker: { format: 'es' }`) and webpack
 take the browser entry as it is. esbuild and Rollup copy neither the
 `.wasm` nor workers, so a wasm package also exports `./load` (`load()`
 without an instance made on import, from `<name>.<target>.browser-load.mjs`),
 `./wasm` (the module, for an asset loader) and, threaded, `./worker` (to
 bundle as an entry point of its own): `load({ wasm, worker })` takes their
-URLs. See "Bundlers" in docs/API.md.
+URLs. From 1.16 these come with TypeScript declarations: `<name>.<target>.d.mts`
+(the addon's own, which `build` copies from the wasm build and `artifacts`
+puts in the package) and one `.d.mts` per browser module - `load(options:
+LoadOptions): Promise<Addon>`, the URL string of `./wasm`, and the browser
+entry's default export (with a bundler's module resolution). And since an
+app installed with pnpm cannot import the wasm package (a dependency of the
+main package, not its own), `artifacts` (1.16) writes re-exports of them into
+the main package - `wasm/<target>/`, exported as `<package>/<target>`,
+`<package>/<target>/load`, `/wasm` and `/worker` - adding the subpaths to
+its `exports` map where missing and `wasm` to `files`. See "Bundlers" in
+docs/API.md.
 
 The `zig` executable is taken from `PATH` (override with `NAPI_ZIG_ZIG`).

@@ -62,6 +62,12 @@ for browsers and bundlers.
 - Deno does not count emnapi's referenced `MessagePort` as keeping the
   event loop alive, so `load.cjs` uses a timer there while work is
   pending; a loader of your own needs the same.
+- Under Bun, terminating a worker that instantiated the module while
+  another thread grows the shared memory can crash the process (a
+  JavaScriptCore bug), and emnapi terminates a thread's worker when the
+  thread finishes, so `load.cjs` passes `reuseWorker: true` there: the
+  worker waits, unreferenced, for the next thread. A loader of your own
+  needs the same.
 
 ## In the browser
 
@@ -81,7 +87,9 @@ for browsers and bundlers.
 
 The `wasm32-wasi-threads` package `napi-zig artifacts` makes does all of
 this in its browser entry. `tests/bundlers/` builds apps that use it with
-Vite, webpack, Rollup and esbuild (`zig build test-bundlers`); with esbuild
-and Rollup, which bundle no workers by themselves, load it from
-`<package>/load` with the URL of `<package>/worker` bundled as an entry
-point of its own (see "WebAssembly" in [docs/API.md](../../docs/API.md)).
+Vite, webpack, Rollup, esbuild and Parcel (`zig build test-bundlers`);
+with esbuild and Rollup, which bundle no workers by themselves, load it
+from `<package>/wasm32-wasi-threads/load` with the URL of
+`<package>/wasm32-wasi-threads/worker` bundled as an entry point of its
+own, and with Parcel, whose workers cannot use top-level await, from the
+same `load` (see "WebAssembly" in [docs/API.md](../../docs/API.md)).

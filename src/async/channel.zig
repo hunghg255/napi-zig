@@ -36,9 +36,10 @@
 //! shape of an `AsyncIterator`'s (or `ReadableStream`'s) `next` that waits
 //! without a thread, so `napi.AsyncIterator(Channel(T).Receiver)` is an
 //! `AsyncIterableIterator<T>` with no code of its own; or with `nextWait`
-//! on a native thread. Once every sender handle is gone or `close` was
-//! called, the receiver reads what is left and then gets `null`. Once the
-//! receiver is gone, sends fail with `Closed`.
+//! on a native thread. The blocking forms, `sendWait` and `nextWait`, fail
+//! with `WouldDeadlock` on a JS thread (1.16). Once every sender handle
+//! is gone or `close` was called, the receiver reads what is left and then
+//! gets `null`. Once the receiver is gone, sends fail with `Closed`.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -49,6 +50,7 @@ const waker_mod = @import("waker.zig");
 const Waker = waker_mod.Waker;
 const Poll = waker_mod.Poll;
 const clone = @import("threadsafe_function.zig").clone;
+const live = @import("../core/env.zig").live;
 
 /// What the blocking forms wait with (see `latch.zig`).
 const io = std.Io.Threaded.global_single_threaded.io();
@@ -218,9 +220,11 @@ pub fn Channel(comptime T: type) type {
         }
 
         /// Adds `value`, blocking the calling thread while the channel is
-        /// full. Not on the JS thread (a receiver reading from JS would
-        /// never get to run).
-        pub fn sendWait(self: Self, value: T) error{ Closed, OutOfMemory }!void {
+        /// full. On a JS thread it fails with `WouldDeadlock` instead,
+        /// room or not (1.16; blocked before): a receiver reading from JS
+        /// would never get to run (`send` or `pollSend` there).
+        pub fn sendWait(self: Self, value: T) error{ Closed, OutOfMemory, WouldDeadlock }!void {
+            if (live.isJsThread()) return error.WouldDeadlock;
             const s = self.shared;
             s.mutex.lockUncancelable(io);
             defer s.mutex.unlock(io);
@@ -301,8 +305,10 @@ pub fn Channel(comptime T: type) type {
             }
 
             /// `next` for a native thread: blocks while the channel is
-            /// empty. Not on the JS thread.
-            pub fn nextWait(self: *Receiver, alloc: Allocator) Allocator.Error!?T {
+            /// empty. On a JS thread it fails with `WouldDeadlock` instead,
+            /// values waiting or not (1.16; blocked before).
+            pub fn nextWait(self: *Receiver, alloc: Allocator) error{ OutOfMemory, WouldDeadlock }!?T {
+                if (live.isJsThread()) return error.WouldDeadlock;
                 const s = self.shared;
                 s.mutex.lockUncancelable(io);
                 defer s.mutex.unlock(io);

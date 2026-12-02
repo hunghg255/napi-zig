@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { loadProject } from './project.mjs'
 import { binaryName, findTarget } from './targets.mjs'
 import { packageFiles, platformPackageName, staleTargets } from './artifacts.mjs'
+import { MAIN_WASM_DIR, mainWasmFiles } from './wasm.mjs'
 import { run } from './exec.mjs'
 
 /**
@@ -60,6 +61,12 @@ export function publishPlan(project) {
     for (const file of packageFiles(project, target)) {
       if (!existsSync(join(dir, file))) {
         problems.push(`npm/${id}: ${file} is missing (${file === binary ? 'build it, then ' : ''}re-run "napi-zig artifacts")`)
+      }
+    }
+    if (target.wasm) {
+      for (const file of Object.keys(mainWasmFiles(expectedName, target))) {
+        const path = `${MAIN_WASM_DIR}/${id}/${file}`
+        if (!existsSync(join(project.dir, path))) problems.push(`${path} is missing (re-run "napi-zig artifacts")`)
       }
     }
     if (pkg.optionalDependencies?.[expectedName] !== pkg.version) {

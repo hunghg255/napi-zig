@@ -9,6 +9,7 @@ const convert = @import("../convert/convert.zig");
 const class = @import("class.zig");
 const async_mod = @import("../async/work.zig");
 const Env = @import("../core/env.zig").Env;
+const Error = @import("../core/env.zig").Error;
 const Value = @import("../core/value.zig").Value;
 const This = @import("../core/value.zig").This;
 
@@ -252,21 +253,53 @@ fn invokeBound(
     return if (@typeInfo(@TypeOf(result)) == .error_union) try result else result;
 }
 
+/// A call's `this` and the JS arguments a method `func` of `Self` takes,
+/// fetched once with `fetchCall` (1.16): a caller that needs `this` before
+/// it decodes the arguments (a generator, to find its state) asks the host
+/// once instead of twice. `argv` has room for at least `min_args` (a
+/// generator's `return(value)` / `throw(error)` need the value even when
+/// their hook does not take it).
+pub fn CallInfo(comptime func: anytype, comptime Self: type, comptime min_args: usize) type {
+    return struct {
+        this: c.napi_value = null,
+        /// Arguments not passed are `undefined`.
+        argv: [@max(min_args, jsParamCount(@TypeOf(func), Self))]c.napi_value = @splat(null),
+    };
+}
+
+/// Fetches what `CallInfo` holds, in one `napi_get_cb_info`.
+pub fn fetchCall(comptime func: anytype, comptime Self: type, comptime min_args: usize, env: Env, info: c.napi_callback_info) Error!CallInfo(func, Self, min_args) {
+    var call: CallInfo(func, Self, min_args) = .{};
+    var argc: usize = call.argv.len;
+    try env.check(c.napi_get_cb_info(env.raw, info, &argc, if (call.argv.len == 0) null else &call.argv, &call.this, null));
+    // Node-API fills the slots of arguments not passed with `undefined`;
+    // for a host that leaves them, so does this (one call, only then).
+    var undefined_value: c.napi_value = null;
+    for (&call.argv) |*arg| {
+        if (arg.* == null) {
+            if (undefined_value == null) undefined_value = try env.getUndefined();
+            arg.* = undefined_value;
+        }
+    }
+    return call;
+}
+
 /// The decoded arguments of a call to `func`, a method of `Self` called
-/// on `self` (the receiver, already unwrapped), without calling it: every
-/// JS argument is converted first, so a caller that keeps state (a
-/// generator, 1.12) changes nothing when this fails. Release resources the
-/// arguments hold with `abandonArgs` if the function is then not called.
+/// on `self` (the receiver, already unwrapped from `call.this`; `call`
+/// from `fetchCall`), without calling it: every JS argument is converted
+/// first, so a caller that keeps state (a generator, 1.12) changes nothing
+/// when this fails. Release resources the arguments hold with
+/// `abandonArgs` if the function is then not called.
 pub fn decodeArgs(
     comptime func: anytype,
     comptime Self: type,
     env: Env,
-    info: c.napi_callback_info,
+    call: anytype,
     arena: Allocator,
     self: *Self,
 ) anyerror!std.meta.ArgsTuple(@TypeOf(func)) {
-    var argv: [jsParamCount(@TypeOf(func), Self)]c.napi_value = undefined;
-    return decodeInto(func, Self, null, .method, env, info, arena, &argv, self);
+    const count = comptime jsParamCount(@TypeOf(func), Self);
+    return decodeFetched(func, Self, null, .method, env, call.this, null, call.argv[0..count], arena, self);
 }
 
 /// Gives back what decoded arguments acquired (see `decodeArgs`).
@@ -295,6 +328,25 @@ fn decodeInto(
     var this: c.napi_value = null;
     var data: ?*anyopaque = null;
     try env.check(c.napi_get_cb_info(env.raw, info, &argc, if (js_count == 0) null else argv, &this, if (Bound == null) null else &data));
+    return decodeFetched(func, Self, Bound, receiver, env, this, data, argv, arena, known_self);
+}
+
+/// `decodeInto` once the host has been asked for `this`, the arguments
+/// and the data pointer.
+fn decodeFetched(
+    comptime func: anytype,
+    comptime Self: ?type,
+    comptime Bound: ?type,
+    comptime receiver: class.Receiver,
+    env: Env,
+    this: c.napi_value,
+    data: ?*anyopaque,
+    argv: *const [boundJsParamCount(@TypeOf(func), Self, Bound)]c.napi_value,
+    arena: Allocator,
+    known_self: if (Self) |S| ?*S else ?*anyopaque,
+) anyerror!std.meta.ArgsTuple(@TypeOf(func)) {
+    const F = @TypeOf(func);
+    const fn_info = @typeInfo(F).@"fn";
 
     var args: std.meta.ArgsTuple(F) = undefined;
     comptime var js_index: usize = 0;

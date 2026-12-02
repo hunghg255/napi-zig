@@ -185,6 +185,12 @@ pub fn module(comptime Root: type) void {
             if (c.binding != .import and !hostIsUsable(raw_env)) return null;
             const env: Env = .{ .raw = raw_env };
             class.check_receivers.store(!hostChecksReceivers(env), .monotonic);
+            // napi-zig's per-env state from the start, rather than on first
+            // use: it records the env's JS thread, which blocking waits
+            // (`napi.Latch.wait`, `napi.Channel.sendWait`...) refuse to
+            // block (1.16). Without it (a host that fails the call) they
+            // just cannot tell.
+            _ = env.instanceDataOrNull();
             populate(env, exports) catch |err| {
                 env.throwZigError(err);
                 return null;

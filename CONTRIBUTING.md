@@ -52,7 +52,7 @@ above it in this tree (see "Layers" in ARCHITECTURE.md).
 | `zig build test-node-dynamic` | the same examples built with dynamic host binding, plus `examples/electron` |
 | `zig build test-wasm` | `examples/wasm` and `examples/wasm-threads` under emnapi, plus the suites of `basic`, `class`, `buffer` (built for `wasm32-wasi`) and `async` (built for threaded wasm) through the wasm loaders |
 | `zig build test-browser` | both wasm examples - by hand, and through the browser entries the CLI generates for their packages - in every headless browser Playwright has (Chromium, Firefox, WebKit; `NAPI_ZIG_BROWSERS=firefox` picks); needs `npm install --no-save playwright && npx playwright install chromium firefox webkit` |
-| `zig build test-bundlers` | both wasm examples as the npm packages `napi-zig artifacts` makes, in apps (`tests/bundlers/src`) built with Vite (also served by its dev server), webpack, Rollup and esbuild - the versions pinned in `tests/bundlers/package.json` - in the same browsers as `test-browser`; needs `cd tests/bundlers && npm ci` and Playwright as above (skipped without them unless `NAPI_ZIG_REQUIRE_RUNTIME` is set). CI runs it in Chromium |
+| `zig build test-bundlers` | both wasm examples as the npm packages `napi-zig artifacts` makes, installed as pnpm lays them out, in apps (`tests/bundlers/src`) built with Vite and Parcel (also served by their dev servers), webpack, Rollup and esbuild - the versions pinned in `tests/bundlers/package.json` - in the same browsers as `test-browser`; needs `cd tests/bundlers && npm ci` and Playwright as above (skipped without them unless `NAPI_ZIG_REQUIRE_RUNTIME` is set). CI runs it in Chromium |
 | `zig build test-bun`, `zig build test-deno` | the example suites (native with both host bindings, and wasm) under Bun or Deno; needs the runtime on PATH or `npm install --no-save bun deno`, skipped otherwise |
 | `zig build test-napi-rs-compat` | napi-rs's example test suites against `examples/napi-rs-compat` (Node.js >= 22.6, skipped before); see its README for the results and how to update `harness/manifest.mjs` |
 | `zig build test-electron` | `examples/electron`, built with each host binding, inside a real Electron; needs `npm install --no-save electron`, and a display on Linux (`xvfb-run -a zig build test-electron`); skipped without Electron unless `NAPI_ZIG_REQUIRE_RUNTIME` is set |
@@ -200,7 +200,7 @@ Add a `CHANGELOG.md` entry under the next version.
    `zig fetch ...#vX.Y.Z` lines of the two `website/**/getting-started.md`
    pages, and move the `CHANGELOG.md` entries under the new version; merge
    that to `main`.
-2. Actions → **Release** → *Run workflow*, with the tag (e.g. `v1.15.0`). It
+2. Actions → **Release** → *Run workflow*, with the tag (e.g. `v1.16.0`). It
    runs the tests, checks the versions match, creates and pushes the tag, and
    publishes `@hunghg255/napi-zig-cli` through npm Trusted Publishing (no
    token: the package's npm settings trust `release.yml` of this repository).

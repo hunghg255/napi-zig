@@ -327,7 +327,12 @@ pub fn declarations(gpa, comptime Root: type, source: ?*const SourceInfo) ![]u8
     match - keeps the CommonJS loader. Bundlers that copy neither the
     `.wasm` nor workers (esbuild, Rollup) get `./load` (the loader
     without an instance made on import, which would fail before it could
-    be told where things are), `./wasm` and `./worker` (1.15). The loaders read the shared
+    be told where things are), `./wasm` and `./worker` (1.15), with
+    declarations (1.16); the main package re-exports them as
+    `<package>/<target>/load` and so on (1.16), since a strict package
+    manager (pnpm) does not let an app import its dependencies'
+    dependencies, while a bundler resolves the re-export's own import
+    from inside the main package. The loaders read the shared
     memory's bounds from the module's import section
     (`cli/lib/wasm-memory.mjs`) instead of trusting `package.json` to
     repeat `build.zig`: the JS API reports imports without their limits.
@@ -647,7 +652,7 @@ tests/
   electron.mjs               runs examples/electron/app in a real Electron
   browser/                   Playwright harness: both wasm examples in headless Chromium, Firefox, WebKit,
                              by hand and through the CLI's generated browser entries
-  bundlers/                  both wasm packages in apps built with Vite, webpack, Rollup, esbuild (own package.json)
+  bundlers/                  both wasm packages (pnpm layout) in apps built with Vite, webpack, Rollup, esbuild, Parcel (own package.json)
   typegen_target/            a Windows-only root with target-dependent signatures (typegen fixture)
   pe_imports/                checker for the import directories of Windows builds, and its control
   compile_errors/            addons that must fail to compile, with the expected message in build/dev.zig
@@ -671,7 +676,7 @@ Where do tests live?
 | Generated `.d.ts` | `examples/<name>/types/usage.ts` | part of the suites above |
 | WebAssembly | `examples/wasm*/test/`, and the `basic`, `class`, `buffer` (single-threaded) and `async` (threaded) suites against wasm builds | `zig build test-wasm` |
 | WebAssembly in a browser | `tests/browser/` | `zig build test-browser` (needs playwright and its browsers) |
-| WebAssembly packages through bundlers | `tests/bundlers/` (Vite, also its dev server; webpack; Rollup; esbuild) | `zig build test-bundlers` (needs `npm ci` in `tests/bundlers`, playwright) |
+| WebAssembly packages through bundlers | `tests/bundlers/` (Vite and Parcel, also their dev servers; webpack; Rollup; esbuild) | `zig build test-bundlers` (needs `npm ci` in `tests/bundlers`, playwright) |
 | Bun and Deno | the example suites above | `zig build test-bun`, `zig build test-deno` (skipped without the runtime) |
 | Electron | `examples/electron/app/`, `tests/electron.mjs` (every host binding) | `zig build test-electron` (needs electron) |
 | Typegen for another target | `tests/typegen_target/` | `zig build test-unit` |

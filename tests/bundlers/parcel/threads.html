@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>napi-zig through Parcel: the wasm32-wasi-threads package (cross-origin isolated)</title>
+<script>
+  // A module that fails to load reports it, rather than leaving the test waiting.
+  addEventListener('error', (e) => (window.__result ??= { ok: false, error: String(e.error?.stack || e.message) }))
+</script>
+<script type="module" src="../src/threads-parcel.js"></script>

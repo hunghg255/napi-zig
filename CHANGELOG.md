@@ -5,6 +5,129 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
+## [1.16.0]
+
+### Added
+
+- **TypeScript declarations for the wasm packages' browser modules**
+  (experimental, as the exports they describe). `./load`, `./wasm` and
+  `./worker` have a `types` condition, and the browser entry a `.d.mts`
+  next to it: `load(options?: LoadOptions): Promise<Addon>`, with
+  `LoadOptions` listing what the loader takes (`wasm`, `wasi`, `context`;
+  threaded also `worker`, `onCreateWorker`, `reuseWorker`, `memory`) and
+  `Addon` the addon as its generated `.d.ts` describes it; the URL string
+  of `./wasm`; a module without exports for `./worker`; and, with a
+  bundler's module resolution, the default export of the browser entry.
+  Each wasm package carries the declarations of its own build as
+  `<name>.<target>.d.mts`: `napi-zig build` writes them next to the
+  `.wasm` and `artifacts` copies them (falling back to the project's
+  `index.d.ts`). The CLI's test type-checks a browser app's use of the
+  packed packages (`cli/test/types/wasm-usage.ts`). New projects' workflow
+  uploads the `.d.mts` with the binaries, and their `.gitignore` covers
+  the generated browser modules.
+
+- **The wasm packages' browser modules through the main package, for
+  pnpm** (experimental). pnpm (and other strict package managers) lets an
+  app import only its own dependencies; the wasm package is the main
+  package's, so `<wasm package>/load` could not be imported without making
+  it a dependency of the app as well. `napi-zig artifacts` now writes
+  re-exports into the main package, `wasm/<target>/`, and adds them to its
+  `exports` map (where missing; an `exports` that is not a subpath map is
+  left alone) and `wasm` to its `files`: `<package>/<target>/load`,
+  `/wasm` and `/worker` are the wasm package's exports, and
+  `<package>/<target>` that flavour's browser entry. Bundlers resolve the
+  wasm package from the re-export's real path, inside the main package,
+  where pnpm links it. `--clean` drops those of a target no longer listed,
+  and `publish` checks they are there. Run `napi-zig artifacts` again to
+  get them; new projects' `.gitignore` covers `wasm/`.
+  `zig build test-bundlers` now installs the packages as pnpm lays them out
+  (the layout a real pnpm install gives them), checks that the apps cannot
+  import the wasm packages, and builds the esbuild and Rollup apps through
+  the re-exports; the docs use them for every setup.
+
+- **Parcel** (2.16.4, pinned in `tests/bundlers`) in `zig build
+  test-bundlers`: a production build and `parcel serve`, both flavours.
+  Parcel copies the `.wasm` and bundles the thread worker that the
+  loaders name with `new URL(..., import.meta.url)`, so the loaders need
+  no change, but the browser entry's top-level await does not survive it:
+  its dev server does not scope-hoist, and it turns module workers into
+  classic ones unless every browser it targets runs module workers (by
+  its tables, only Chromium's). So with Parcel the apps call `await
+  load()` from `<package>/<target>/load`, with
+  `"@parcel/resolver-default": { "packageExports": true }`, `"alias": {
+  "buffer": false, "process": false }` (emnapi mentions both globals,
+  which Parcel would otherwise polyfill or fail on) and, threaded,
+  `"@parcel/bundler-default": { "minBundleSize": 100000000 }`: Parcel
+  2.16 puts emnapi, shared by the app's worker and the thread workers, in
+  a bundle of its own that the classic workers then fail to load ("Cannot
+  find module"). A `.proxyrc.cjs` sends the isolation headers from
+  `parcel serve`. Documented in "Bundlers" in `docs/API.md` and the
+  webassembly page of the guide.
+
+### Changed
+
+- **`napi.InstanceData(T)` is stable** (experimental since 1.14): a
+  release cycle without changes (`src/core/instance_data.zig` is as 1.14
+  left it) and green CI. What 1.15 added stays experimental for another
+  release: `napi.Latch(T)` / `napi.Channel(T)` (changed below),
+  `napi_extends` with generator classes, and a wasm package's `./load`,
+  `./wasm` and `./worker` exports.
+
+- **Blocking waits on a JS thread fail with `error.WouldDeadlock`**
+  instead of hanging: `napi.Latch(T).wait` / `timedWait`,
+  `napi.Channel(T).sendWait` and `Receiver.nextWait` (experimental since
+  1.15, where this was documented but not detected), as a
+  `ThreadsafeFunction`'s `callWait` and `Pending.wait` already did. Whatever
+  would end the wait - JS, a task's completion, a waker - may need the
+  very thread that blocks, so they refuse at once, whether or not they
+  would have had to wait (the mistake shows on every run, not only on
+  the unlucky one); `get`, `send`, `poll`, `pollSend`, `next` and
+  `task()` are the forms for that thread. A latch or channel is not tied
+  to an env, so napi-zig now records each env's JS thread when the addon
+  registers (its per-env state is made then rather than on first use).
+
+- **A sync generator class's `next`, `return` and `throw` call
+  `napi_get_cb_info` once again**, as before 1.15, which added a second
+  call to find the receiver (and with it the generator's state) before
+  decoding the arguments: they now decode from what the first call
+  fetched. About 4% more items per second through `for...of` under
+  Node.js 22 and Bun 1.4.5 (alternating builds in one process).
+- **Benchmarks for iterators and generator classes**: `for (countTo(1000))`
+  (`napi.Iterator`), `for (new CountGen(1000))` and `for await (new
+  RangeGen(1000))` (generator classes) in `bench/`, with what they showed
+  in `bench/README.md`; the result tables are not regenerated yet.
+
+### Fixed
+
+- **A task that cannot be made releases the handles it was to own.**
+  When `napi.Async(T).spawn` could not allocate its task (out of memory;
+  the promise rejects with `OutOfMemory`), the handles in its arguments
+  that a task owns - a `napi.Latch` (so one reference leaked from every
+  failed `Latch.task()`), a `napi.Channel` or its `Receiver`, a
+  `napi.ReadableStreamReader` - were dropped without `deinit`. They are
+  now released at once, as when the task ends: from the call to `spawn`
+  on they are the task's whatever happens. `examples/async` checks it by
+  failing each allocation of a call in turn (`failAllocation(n)` on its
+  counting allocator) and comparing the live allocations afterwards.
+
+- **Threaded WebAssembly no longer crashes Bun now and then.** The
+  `examples/wasm-threads` suite (and the `async` suite built for wasm)
+  occasionally died under Bun with `Segmentation fault at address 0x10`.
+  The fault is in JavaScriptCore: growing a shared `WebAssembly.Memory`
+  updates every instance that uses it, and while a worker that
+  instantiated the module is being torn down, its instance can still be
+  on that list after its memory object was freed. napi-zig's allocator
+  grows the memory from any thread, and emnapi terminates a thread's
+  worker as soon as the thread finishes (`spawnDetached`), so the two
+  could meet. The reference loader `examples/wasm-threads/load.cjs` and
+  the Node.js loader of threaded wasm packages the CLI generates now pass
+  emnapi's `reuseWorker: true` under Bun (only there): a finished
+  thread's worker is kept, unreferenced, for the next thread instead of
+  being terminated. Run `napi-zig artifacts` again to regenerate a
+  package's loader; a loader of your own needs the same option. Bun 1.4.4
+  is affected as well as 1.4.5. See "Bun and threads" under WebAssembly
+  in `docs/API.md`.
+
 ## [1.15.0]
 
 ### Added

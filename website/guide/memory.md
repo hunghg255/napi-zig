@@ -76,9 +76,8 @@ pub const napi_allocator: std.mem.Allocator = .{ .ptr = undefined, .vtable = &Co
 
 An addon loaded in worker threads runs once per env - the main thread and
 each worker - and global variables are shared by all of them. State that
-belongs to one env goes in `napi.InstanceData(T)` (1.14,
-[experimental](https://github.com/hunghg255/napi-zig/blob/main/docs/API.md#experimental)):
-one value of `T` per env, made on first use and released when the env
+belongs to one env goes in `napi.InstanceData(T)` (1.14; stable from
+1.16): one value of `T` per env, made on first use and released when the env
 shuts down.
 
 ```zig
