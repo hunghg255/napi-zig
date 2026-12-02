@@ -5,6 +5,55 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
+## [Unreleased]
+
+### Added
+
+- **The workflow `napi-zig new` generates runs in CI.** Until now only its
+  text was checked. The new **Generated CI** workflow
+  (`.github/workflows/generated-ci.yml`) generates a project for each of
+  seven variants - the npm default, pnpm, Yarn 1, Yarn 4 (as `corepack
+  use yarn@4` would pin it), Bun, `--wasm --threads`, and a `--targets`
+  list with cross targets no runner tests, darwin-x64 and a wasm build -
+  with this checkout's CLI (`npm pack`) and napi-zig (`--napi-path`), and
+  runs its `.github/workflows/ci.yml` with `tools/run-generated-ci.mjs`:
+  the build job (every target, from Linux), the test job's combinations
+  for the runner, and the publish job as `napi-zig publish --dry-run` on a
+  pretend `v*` tag. Each job starts from a fresh copy of the project with
+  no lockfile, as the first push of a new project does; files move between
+  jobs only through the upload/download-artifact steps and their path
+  patterns, and the test runs must pass with nothing skipped. The test
+  job also runs on `windows-latest` (npm, Yarn 1, Bun, a wasm stand-in),
+  `macos-latest` (native, and darwin-x64 under Rosetta 2), and
+  `ubuntu-24.04-arm`, and on Node.js 20, with the binaries the Linux job
+  built. Every generated workflow is linted with actionlint (1.7.12, as are
+  this repository's own workflows) and every `runs-on`, per matrix
+  combination, must be a GitHub-hosted runner label. The runner reads the
+  YAML with `tools/workflow-yaml.mjs`, a strict reader without
+  dependencies; `cli/test/new.test.mjs` uses both to check the generated
+  matrices, job names, `if:` conditions and steps of every variant.
+
+### Fixed
+
+- **`napi-zig publish` under Yarn 1 published to Yarn's registry.** `yarn
+  napi-zig publish` (the generated workflow's publish step in a yarn
+  project) and `yarn release` run with `npm_config_registry` set to
+  `https://registry.yarnpkg.com`, which overrode `.npmrc`: npm published
+  there, without the token actions/setup-node writes for
+  registry.npmjs.org. npm now runs without that variable (another
+  registry set that way is kept).
+- **The generated publish job failed on its first tag.** npm rejects the
+  provenance statement of `--provenance` for a package whose
+  package.json has no `"repository"` matching the GitHub repository it is
+  published from, and `napi-zig new` cannot know that repository. The
+  publish job now sets `repository` to the workflow's repository when
+  package.json names none, before `napi-zig artifacts` copies it into the
+  platform packages. `napi-zig publish --provenance` itself refuses to
+  start, saying what to add, when a package to publish has no
+  `repository`, instead of failing after the first upload attempt.
+- The generated workflow's comment asks for an npm granular access token:
+  npm no longer issues automation tokens.
+
 ## [1.19.0]
 
 ### Added
