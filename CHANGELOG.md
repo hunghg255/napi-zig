@@ -5,6 +5,49 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
+## [Unreleased]
+
+### Fixed
+
+- **A wasm package's `.` had no declarations with Node.js's module
+  resolution.** With `"moduleResolution": "node16"` or `"nodenext"`,
+  TypeScript matches the `node` condition, the CommonJS loader, which
+  nothing declared (ES modules fell back to the browser entry's `.d.mts`,
+  CommonJS files found nothing). Every branch of `.` now has its own
+  `types`: `node` and `default` the new `<name>.<target>.d.cts` (the
+  addon's declarations again, as the loader's `module.exports`; `napi-zig
+  build` writes it next to the `.d.mts` and `artifacts` copies it into the
+  package), `browser` and `import` the browser entry's `.d.mts`. The
+  package also has a top-level `types`. What loads at run time is
+  unchanged.
+
+- **The main package's browser entry had no declarations.** Its `.`
+  export had one `types` for every condition, `index.d.ts`, so with a
+  bundler's resolution TypeScript knew no `load` and typed the default
+  export as `index.js`'s. New projects get `browser.d.mts` - the browser
+  entry's default export and `load()` (with `Addon` and `LoadOptions`),
+  plus `index.js`'s exports, since a bundler's resolution cannot tell a
+  bundle for the web from one for Node.js - and a `.` export with
+  `types` per branch: `node` `index.d.ts`, `browser` `browser.d.mts`, and
+  a `types` branch only TypeScript reads (`import` `browser.d.mts`, a
+  `require()` `index.d.ts`). `napi-zig artifacts` keeps `browser.d.mts`
+  naming the flavour `browser.mjs` loads, and moves projects made before
+  1.17 over where `.` and `browser.mjs` are still the generated ones. The
+  1.16 re-exports (`<package>/<target>`, `/load`, `/wasm`, `/worker`) are
+  checked to resolve through the main package in every mode.
+
+### Added
+
+- **A type-checking matrix in the CLI's tests.** The packed packages of
+  a new project, installed as npm (flat) and pnpm (isolated) lay them out,
+  are compiled with `node16`, `nodenext`, `bundler` and `bundler` with
+  `"module": "preserve"`, from an ES module app (`"type": "module"`) and a
+  CommonJS one, declarations included (`cli/test/type-matrix.mjs`,
+  `cli/test/types/matrix/`); a few seconds. Where
+  `@arethetypeswrong/cli` is installed (a new dev dependency of the
+  repository, pinned to 0.18.5) it checks the tarballs too. New projects'
+  `.gitignore` covers the generated `.d.cts`.
+
 ## [1.16.0]
 
 ### Added

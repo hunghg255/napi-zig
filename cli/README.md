@@ -91,7 +91,13 @@ URLs. From 1.16 these come with TypeScript declarations: `<name>.<target>.d.mts`
 (the addon's own, which `build` copies from the wasm build and `artifacts`
 puts in the package) and one `.d.mts` per browser module - `load(options:
 LoadOptions): Promise<Addon>`, the URL string of `./wasm`, and the browser
-entry's default export (with a bundler's module resolution). And since an
+entry's default export (with a bundler's module resolution). From 1.17
+every condition of every export has its declarations, for TypeScript's
+`node16`, `nodenext` and `bundler` resolution, ES modules and CommonJS:
+the wasm package's CommonJS loader gets `<name>.<target>.d.cts` (the
+addon's declarations again), and the main package's `browser.mjs` gets
+`browser.d.mts` (its default export and `load()`, and `index.js`'s
+exports), which `new` writes and `artifacts` adds to older projects. And since an
 app installed with pnpm cannot import the wasm package (a dependency of the
 main package, not its own), `artifacts` (1.16) writes re-exports of them into
 the main package - `wasm/<target>/`, exported as `<package>/<target>`,

@@ -370,6 +370,41 @@ URL an asset loader gives); `/worker` a module without exports. They need
 the DOM's types (`Response`, `Worker`) and `@emnapi/runtime`'s (a
 dependency of the wasm package), not Node.js's.
 
+**Every resolution mode** (1.17). Every condition of every export of the
+main package and the wasm packages has its own `types`, so TypeScript
+finds declarations with `"moduleResolution"` `"node16"`, `"nodenext"` and
+`"bundler"`, from ES modules (`"type": "module"`) and CommonJS files alike:
+
+| Export | Node.js's resolution (`node16`, `nodenext`) | A bundler's resolution (`bundler`) |
+| --- | --- | --- |
+| `<package>` | `index.d.ts`: the addon (`index.js`'s `module.exports`) | `browser.d.mts`: the browser entry's default export (`Addon`) and `load()`, plus `index.js`'s exports - a bundler's resolution cannot tell a bundle for the web from one for Node.js; `index.d.ts` for a `require()` |
+| `<wasm package>` | `<name>.<target>.d.cts`: the addon, as the CommonJS loader's `module.exports` (no `load()`) | the browser entry's `.d.mts`: default export and `load()`; the `.d.cts` for a `require()` |
+| `<package>/<target>[/load\|/wasm\|/worker]`, `<wasm package>/load`, `/wasm`, `/worker` | the browser modules' `.d.mts` (ES modules: a CommonJS file reaches them with `import()`, or `import('...', { with: { 'resolution-mode': 'import' } })` for a type) | the same |
+
+`<name>.<target>.d.cts` is the addon's generated `.d.ts` again, which
+`napi-zig build` writes next to the `.d.mts` and `artifacts` copies into
+the wasm package. The main package's `"."` reads `{ "node": { "types":
+"./index.d.ts", "default": "./index.js" }, "browser": { "types":
+"./browser.d.mts", "default": "./browser.mjs" }, "types": { "import":
+"./browser.d.mts", "default": "./index.d.ts" }, "default": "./index.js" }`:
+the `"types"` branch is only read by TypeScript (no runtime or bundler
+matches it), so what loads where is unchanged. New projects get
+`browser.d.mts` from `napi-zig new`, and `artifacts` keeps it naming the
+flavour `browser.mjs` loads; for a project made before 1.17 whose `"."`
+and `browser.mjs` are still the generated ones, `artifacts` writes
+`browser.d.mts`, replaces `"."` and adds it to `files`. With
+`"moduleResolution": "bundler"` for a Node.js program, add
+`"customConditions": ["node"]` to get `index.d.ts` alone. From an ES module
+under Node.js, import the default export of `<package>` and of a wasm
+package: TypeScript accepts named imports of a CommonJS module's declared
+exports, but Node.js cannot see the names of an addon's exports (the loader
+assigns `module.exports` at run time), so they fail when the program runs.
+Tested by `cd cli && npm test`: the packed packages of a new project,
+installed as npm and pnpm lay them out, compiled with each mode from an ES
+module app and a CommonJS one (`cli/test/type-matrix.mjs`), and checked by
+[arethetypeswrong](https://github.com/arethetypeswrong/arethetypeswrong.github.io)
+when it is installed (a dev dependency of the repository).
+
 | Bundler | Setup (tested in `tests/bundlers/`) |
 | --- | --- |
 | Vite | `import addon from '<package>'`; threaded: `worker: { format: 'es' }` in `vite.config.js` (the thread worker imports emnapi, and the entry uses top-level await), and the COOP/COEP headers in `server.headers` / `preview.headers` |

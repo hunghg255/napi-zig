@@ -232,6 +232,29 @@ flavour), and `/wasm` is a `string`. With `"moduleResolution": "bundler"`,
 declarations use the DOM's types (`"lib": ["es2022", "dom"]`), not
 Node.js's.
 
+### TypeScript in every resolution mode
+
+From 1.17 every export of the main package and of the wasm packages has
+declarations for each of its conditions, so they resolve with
+`"moduleResolution": "node16"`, `"nodenext"` and `"bundler"`, from ES
+modules and CommonJS files, in npm's and pnpm's `node_modules` layouts:
+
+| Import | `node16` / `nodenext` | `bundler` |
+| --- | --- | --- |
+| `my-addon` | the addon (`index.d.ts`) | the browser entry: `import addon, { load } from 'my-addon'`, and `index.js`'s exports |
+| `my-addon-wasm32-wasi` | the addon, as the CommonJS loader exports it (`<name>.<target>.d.cts`) | the browser entry: default export and `load()` |
+| `my-addon/<target>`, `my-addon/<target>/load`, `/wasm`, `/worker` | ES modules (from CommonJS: `await import(...)`) | the same |
+
+In a Node.js program, import the addon's default export
+(`import addon from 'my-addon'`): TypeScript accepts named imports from a
+CommonJS module, but Node.js cannot see the names of an addon's exports.
+A Node.js program compiled with `"moduleResolution": "bundler"` gets only
+`index.d.ts` with `"customConditions": ["node"]`.
+
+`napi-zig new` writes `browser.d.mts` next to `browser.mjs`; for a project
+made before 1.17, `napi-zig artifacts` adds it and updates the `"."`
+export of `package.json`, as long as both are still the generated ones.
+
 The working setups are in
 [`tests/bundlers/`](https://github.com/hunghg255/napi-zig/tree/main/tests/bundlers).
 
