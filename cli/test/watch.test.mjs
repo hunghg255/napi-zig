@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, parse, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ZigOutput, changedSources, firstError, snapshotSources } from '../lib/watch.mjs'
 
@@ -155,7 +155,12 @@ describe('build --watch', { skip }, () => {
   let deafZig
 
   before(() => {
-    tmp = mkdtempSync(join(tmpdir(), 'napi-zig-watch-'))
+    // The project depends on this checkout by relative path, which must
+    // stay on one drive on Windows (CI checks out to D:, TEMP is on C:).
+    const sameDrive = process.platform !== 'win32' || parse(tmpdir()).root.toLowerCase() === parse(repo).root.toLowerCase()
+    const base = sameDrive ? tmpdir() : join(repo, '.zig-cache')
+    mkdirSync(base, { recursive: true })
+    tmp = mkdtempSync(join(base, 'napi-zig-watch-'))
     const created = napiZig(['new', 'watch-demo', '--napi-path', repo], tmp)
     assert.equal(created.status, 0, created.output)
     project = join(tmp, 'watch-demo')
