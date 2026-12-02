@@ -5,7 +5,7 @@ Node.js addons written in Zig. No dependencies; it drives `zig build`.
 
 ```
 napi-zig new <name> [--napi-path <dir>]   scaffold a project (with a CI workflow)
-napi-zig build [--target <id>]... [--all] build <name>.<target>.node + index.d.ts
+napi-zig build [--target <id>]... [--all] build <name>.<target>.node + index.d.ts (+ index.mjs)
 napi-zig artifacts [--out-dir <dir>] [--clean]  create npm/<target>/ packages
 napi-zig publish [--dry-run]              npm publish the platform packages, then the main one
                                           (skips what is already on the registry: run it again
@@ -69,7 +69,9 @@ Browsers and bundlers (1.7; stable from 1.8): each wasm package also carries
 an asset), instantiates it on import and exports
 `load(options)` for more instances (`wasm`, `wasi`, `context`; threaded also
 `memory`, `worker` (1.15), `reuseWorker`, `onCreateWorker`). The package's `exports` map
-sends Node.js, Bun and Deno (condition `node`) to the CommonJS loader and
+sends Node.js, Bun and Deno (condition `node`) to the CommonJS loader (for
+an import, from 1.18, through `<name>.<target>.node.mjs`, which exports the
+addon's exports by name) and
 browsers and bundlers (`browser`, `import`) to the ES module. A minimal
 WASI (console, clocks, random bytes, no files) is built in; pass a full one
 as `wasi` if the addon needs it. The threaded flavour starts each thread as
@@ -78,7 +80,8 @@ a module worker (`<name>.<target>.browser-worker.mjs`), needs
 same-origin` and `Cross-Origin-Embedder-Policy: require-corp` - and should
 be imported in a worker, as the page's main thread may not block. New
 projects get a `browser.mjs` that re-exports a wasm package and an
-`exports` map that keeps Node.js on `index.js`; from 1.8 `artifacts` points
+`exports` map that keeps Node.js on `index.js` (through `index.mjs` for an
+import, 1.18); from 1.8 `artifacts` points
 it at `wasm32-wasi` if that is in `napi.targets`, else at
 `wasm32-wasi-threads` (a line edited by hand is left alone). Tested in
 Chromium, Firefox and WebKit, and (1.15) in apps built with Vite, webpack,
@@ -100,7 +103,17 @@ every condition of every export has its declarations, for TypeScript's
 the wasm package's CommonJS loader gets `<name>.<target>.d.cts` (the
 addon's declarations again), and the main package's `browser.mjs` gets
 `browser.d.mts` (its default export and `load()`, and `index.js`'s
-exports), which `new` writes and `artifacts` adds to older projects. And since an
+exports), which `new` writes and `artifacts` adds to older projects. From
+1.18 named imports work in Node.js, Bun and Deno too (`import { sum } from
+'my-addon'`; before, only the default export did, as Node.js cannot see the
+names of `index.js`'s exports, which it sets at run time): an import there
+gets `index.mjs`, which `build` and `artifacts` write from the names in the
+build's `index.d.ts` (exporting each, and the addon as the default export),
+with `index.d.mts` for TypeScript; each wasm package gets the same for its
+loader (`<name>.<target>.node.mjs`). `artifacts` moves a 1.17 project's
+`exports` to it while `index.js` and the `"."` export are still the
+generated ones, and adds `typesVersions` for TypeScript's `node10`
+resolution, which reads no `exports`. And since an
 app installed with pnpm cannot import the wasm package (a dependency of the
 main package, not its own), `artifacts` (1.16) writes re-exports of them into
 the main package - `wasm/<target>/`, exported as `<package>/<target>`,

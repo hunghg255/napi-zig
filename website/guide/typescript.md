@@ -60,12 +60,24 @@ The CLI's project template points `package.json` at it:
   "main": "index.js",
   "types": "index.d.ts",
   "exports": {
-    ".": { "types": "./index.d.ts", "node": "./index.js", "browser": "./browser.mjs", "default": "./index.js" }
+    ".": {
+      "node": {
+        "import": { "types": "./index.d.mts", "default": "./index.mjs" },
+        "default": { "types": "./index.d.ts", "default": "./index.js" }
+      },
+      "browser": { "types": "./browser.d.mts", "default": "./browser.mjs" },
+      "types": { "import": "./browser.d.mts", "default": "./index.d.ts" },
+      "default": "./index.js"
+    }
   }
 }
 ```
 
-so `import { sum } from 'my-addon'` is typed with no further setup. With
+so `import { sum } from 'my-addon'` and `require('my-addon')` are typed
+with no further setup, under every `moduleResolution`. The named import
+works when the program runs too (1.18): `index.mjs`, which `napi-zig build`
+writes from the names in `index.d.ts`, exports each of the addon's exports
+by name. With
 `addAddon` directly, the file is installed next to `<name>.node`
 (`zig-out/index.d.ts`); `.dts = "addon.d.ts"` renames it and `.dts = null`
 turns generation off.
