@@ -62,6 +62,12 @@ for browsers and bundlers.
 - Deno does not count emnapi's referenced `MessagePort` as keeping the
   event loop alive, so `load.cjs` uses a timer there while work is
   pending; a loader of your own needs the same.
+- Under Bun, terminating a worker that instantiated the module while
+  another thread grows the shared memory can crash the process (a
+  JavaScriptCore bug), and emnapi terminates a thread's worker when the
+  thread finishes, so `load.cjs` passes `reuseWorker: true` there: the
+  worker waits, unreferenced, for the next thread. A loader of your own
+  needs the same.
 
 ## In the browser
 

@@ -237,6 +237,11 @@ const { napiModule } = instantiateNapiModuleSync(bytes, {
   // Each thread the addon spawns is a worker running ${workerFile}.
   onCreateWorker: () => new Worker(join(__dirname, ${JSON.stringify(workerFile)}), { env: process.env }),
   waitThreadStart: 5000,
+  // Under Bun, a finished thread's worker is kept for the next thread rather
+  // than terminated: terminating one races with other threads growing the
+  // shared memory and can crash Bun ("Bun and threads" under WebAssembly in
+  // napi-zig's docs/API.md).
+  reuseWorker: globalThis.Bun ? true : undefined,
   overwriteImports(imports) {
     imports.env.memory = memory
   },

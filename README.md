@@ -1153,6 +1153,12 @@ và bản trình duyệt của gói wasm. Lịch sử thay đổi:
   và addon khai báo `.napi_version = 10` hoặc dùng dynamic host binding; còn lại sẽ copy.
 - WebAssembly đa luồng: không được `detach()` thread — dùng `napi.spawnDetached`;
   trên trình duyệt addon phải chạy trong Web Worker của trang cross-origin isolated.
+- Bun (lỗi của JavaScriptCore, gặp ở 1.4.4 và 1.4.5): terminate một worker đã instantiate
+  module trong lúc thread khác `grow` bộ nhớ WebAssembly dùng chung có thể làm Bun crash
+  (`Segmentation fault at address 0x10`). Vì vậy dưới Bun, loader wasm đa luồng (ví dụ và
+  loader Node.js do CLI sinh ra) dùng `reuseWorker: true` của emnapi: worker của thread đã
+  xong được giữ lại (unref) cho thread sau thay vì bị terminate. Loader tự viết cần làm
+  tương tự. Chi tiết: [docs/API.md](docs/API.md#webassembly).
 - Deno định nghĩa mọi method của class là writable, bất kể `napi_members` (`.writable = false`
   của method chỉ có tác dụng trên Node.js, Electron, Bun). Khoá `Symbol.for` không có trong `.d.ts`.
 - `ThreadsafeFunction.callWait`/`Pending.wait` chặn thread gọi: đừng gọi trên thread JS, và
@@ -1478,6 +1484,11 @@ esbuild and Rollup leave `new URL(..., import.meta.url)` and
 `new Worker(new URL(...))` alone, so with them load the addon from
 `<wasm package>/load` with `load({ wasm, worker })` (see docs/API.md);
 its WASI has no files (pass a full one to `load({ wasi })`);
+under Bun (a JavaScriptCore bug, seen in 1.4.4 and 1.4.5) terminating a
+worker that instantiated the module while another thread grows the shared
+memory can crash the process, so the threaded wasm loaders keep finished
+threads' workers for reuse there (emnapi's `reuseWorker`) instead of
+terminating them - a loader of your own needs the same (see docs/API.md);
 Deno defines every class method as writable whatever `napi_members` says,
 and `Symbol.for` keys cannot be named in the `.d.ts`; waiting for a
 thread-safe function's result blocks the calling thread (never wait on the

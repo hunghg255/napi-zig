@@ -110,6 +110,24 @@ what the version number covers.
   failing each allocation of a call in turn (`failAllocation(n)` on its
   counting allocator) and comparing the live allocations afterwards.
 
+- **Threaded WebAssembly no longer crashes Bun now and then.** The
+  `examples/wasm-threads` suite (and the `async` suite built for wasm)
+  occasionally died under Bun with `Segmentation fault at address 0x10`.
+  The fault is in JavaScriptCore: growing a shared `WebAssembly.Memory`
+  updates every instance that uses it, and while a worker that
+  instantiated the module is being torn down, its instance can still be
+  on that list after its memory object was freed. napi-zig's allocator
+  grows the memory from any thread, and emnapi terminates a thread's
+  worker as soon as the thread finishes (`spawnDetached`), so the two
+  could meet. The reference loader `examples/wasm-threads/load.cjs` and
+  the Node.js loader of threaded wasm packages the CLI generates now pass
+  emnapi's `reuseWorker: true` under Bun (only there): a finished
+  thread's worker is kept, unreferenced, for the next thread instead of
+  being terminated. Run `napi-zig artifacts` again to regenerate a
+  package's loader; a loader of your own needs the same option. Bun 1.4.4
+  is affected as well as 1.4.5. See "Bun and threads" under WebAssembly
+  in `docs/API.md`.
+
 ## [1.15.0]
 
 ### Added
