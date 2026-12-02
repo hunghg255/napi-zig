@@ -106,7 +106,7 @@ xem [docs/API.md](docs/API.md#supported-versions)).
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon
 cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.17.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.18.0
 npm install
 npm run build        # -> my-addon.<platform>.node + index.d.ts
 npm test
@@ -118,7 +118,7 @@ workflow GitHub Actions (build mọi nền tảng, test, publish).
 ### Tự cấu hình
 
 ```sh
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.17.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.18.0
 ```
 
 `build.zig`:
@@ -1201,7 +1201,11 @@ pool vừa chạy xong một bước chờ bước kế tiếp tới 50 µs (qua
 hạn) thay vì trả thread về pool, nên bước sau không phải đi qua hàng đợi của
 pool và kết quả về tới thread JS trước khi nó ngủ (khoảng 8 lần số item mỗi
 giây dưới Node.js, 2,5 lần dưới Bun); `napi.Latch(T)` / `napi.Channel(T)` và
-`napi_extends` với generator class lên mức ổn định.
+`napi_extends` với generator class lên mức ổn định; `import { sum } from
+'my-addon'` chạy được trên Node.js, Bun và Deno (CLI sinh `index.mjs` export
+từng tên) và `moduleResolution: node10` thấy kiểu của các subpath;
+`napi-zig build --watch [--run <lệnh>]` build lại mỗi khi code đổi (thử
+nghiệm), dự án mới có sẵn `npm run dev`.
 
 1.17: `napi.Iterator` nhanh hơn khoảng 20% (ngang generator class đồng bộ);
 gói wasm và gói chính có kiểu TypeScript đúng ở mọi chế độ resolution (NodeNext,
@@ -1437,7 +1441,7 @@ Quick start:
 
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon && cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.17.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.18.0
 npm install && npm run build && npm test
 ```
 
@@ -1544,7 +1548,12 @@ that ran a step waits up to 50 us (spinning, bounded) for the next one
 instead of going back to the pool, so the step skips the pool's queue and
 its result reaches the JS thread before it sleeps (about 8x the items
 per second under Node.js, 2.5x under Bun); `napi.Latch(T)` /
-`napi.Channel(T)` and `napi_extends` with generator classes are stable.
+`napi.Channel(T)` and `napi_extends` with generator classes are stable;
+`import { sum } from 'my-addon'` works at run time in Node.js, Bun and
+Deno (the CLI writes an `index.mjs` exporting each name) and
+`moduleResolution: node10` sees the subpaths' types;
+`napi-zig build --watch [--run <cmd>]` rebuilds on every change
+(experimental), and new projects get `npm run dev`.
 Done in 1.17: `napi.Iterator` is about 20% faster (level
 with a sync generator class); the wasm packages and the main package have
 correct TypeScript types in every resolution mode (NodeNext, Node16,
