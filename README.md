@@ -106,7 +106,7 @@ xem [docs/API.md](docs/API.md#supported-versions)).
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon
 cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.18.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.19.0
 npm install
 npm run build        # -> my-addon.<platform>.node + index.d.ts
 npm test
@@ -122,7 +122,7 @@ nghiệm; xem [cli/README.md](cli/README.md#starting-points)).
 ### Tự cấu hình
 
 ```sh
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.18.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.19.0
 ```
 
 `build.zig`:
@@ -1205,6 +1205,16 @@ và bản trình duyệt của gói wasm. Lịch sử thay đổi:
 
 ## Lộ trình
 
+1.19: `napi.Sink` / `napi.Duplex` (và transform qua `pipeThrough`) dùng
+cùng cơ chế với 1.18: ghi vào sink nhanh khoảng 10 lần, transform khoảng 9
+lần, duplex đồng thời khoảng 5 lần (Node.js); bảng benchmark chạy lại toàn bộ,
+có thêm nhóm Streams; sửa worker đọc trước từ async iterator không thoát được
+khi terminate/`process.exit()`, và `deinit` bị bỏ qua khi Bun tắt worker;
+test `ReadableStream` chập chờn trên Bun được tìm ra nguyên nhân (GC quét stack
+bảo thủ) và làm cho tất định; `napi-zig version` / `napi-zig doctor` lên mức ổn
+định; `napi-zig new` có `--wasm [--threads]`, `--targets`, `--no-ci`,
+`--package-manager` (thử nghiệm).
+
 1.18: `for await` trên `napi.AsyncIterator` (và generator class `.async`,
 `napi.ReadableStream`) nhanh hơn nhiều lần khi bên dùng lấy item ngay: thread
 pool vừa chạy xong một bước chờ bước kế tiếp tới 50 µs (quay vòng, có giới
@@ -1451,7 +1461,7 @@ Quick start:
 
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon && cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.18.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.19.0
 npm install && npm run build && npm test
 ```
 
@@ -1555,7 +1565,17 @@ are copies (written back when the call returns), Node-API errors name only
 the status, and each load is a separate instance (see
 [docs/API.md](docs/API.md#webassembly)).
 
-**Roadmap.** Done in 1.18: `for await` over a `napi.AsyncIterator` (and
+**Roadmap.** Done in 1.19: `napi.Sink` / `napi.Duplex` steps (and
+transforms through `pipeThrough`) use the 1.18 lane: a sink write loop is
+about 10x faster, a transform about 9x, a concurrent duplex about 5x
+(Node.js); the benchmark tables are regenerated in full, with a Streams
+group; fixed a worker reading ahead from an async iterator never finishing
+`terminate()` / `process.exit()`, and Bun skipping `deinit` when it tears
+a worker down; the flaky `ReadableStream` test under Bun is traced to the
+conservative stack scan and made deterministic; `napi-zig version` and
+`napi-zig doctor` are stable; `napi-zig new` gains `--wasm [--threads]`,
+`--targets`, `--no-ci` and `--package-manager` (experimental).
+Done in 1.18: `for await` over a `napi.AsyncIterator` (and
 an `.async` generator class, a `napi.ReadableStream`) is several times
 faster when the consumer asks for items as they come: the pool thread
 that ran a step waits up to 50 us (spinning, bounded) for the next one

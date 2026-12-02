@@ -1,6 +1,6 @@
 import { defineConfig, type DefaultTheme } from 'vitepress'
 const repo = 'https://github.com/hunghg255/napi-zig'
-const version = '1.18.0'
+const version = '1.19.0'
 
 function guideSidebar(prefix = ''): DefaultTheme.SidebarItem[] {
   return [
