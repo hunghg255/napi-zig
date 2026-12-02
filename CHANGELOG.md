@@ -7,6 +7,56 @@ what the version number covers.
 
 ## [Unreleased]
 
+### Added
+
+- **A type-checking matrix in the CLI's tests.** The packed packages of
+  a new project, installed as npm (flat) and pnpm (isolated) lay them out,
+  are compiled with `node16`, `nodenext`, `bundler` and `bundler` with
+  `"module": "preserve"`, from an ES module app (`"type": "module"`) and a
+  CommonJS one, declarations included (`cli/test/type-matrix.mjs`,
+  `cli/test/types/matrix/`); a few seconds. Where
+  `@arethetypeswrong/cli` is installed (a new dev dependency of the
+  repository, pinned to 0.18.5) it checks the tarballs too. New projects'
+  `.gitignore` covers the generated `.d.cts`.
+
+- **`napi-zig version`** (experimental): one version for the main package
+  and every `npm/<target>/` package, pinned in `optionalDependencies`.
+  Without an argument it syncs them to the version in `package.json` -
+  the form for npm's `version` script, which runs after `npm version` has
+  bumped `package.json` and before it commits and tags (as napi-rs
+  projects use `napi version`). With `<newversion>`, `major`, `minor`,
+  `patch`, `premajor`, `preminor`, `prepatch` or `prerelease` (`--preid`)
+  it bumps them all, and `package-lock.json`'s version, without committing
+  or tagging, for pnpm and yarn users; it refuses when the packages are out
+  of sync to begin with or tracked files have uncommitted changes
+  (`--force`), and stops when given a version while running as npm's
+  `version` script. `--dry-run` writes nothing. Only the version strings
+  are edited, so the files keep their formatting. New projects have
+  `"version": "napi-zig version"` in their scripts; the release flow
+  (`npm version patch && git push --follow-tags`) is described in the CLI
+  README and the CLI guide.
+
+- **`napi-zig doctor`** (experimental): a checklist (`✓`, `!`, `✗`) of
+  what building and publishing need, with a hint for each problem: Zig and
+  its version against the `minimum_zig_version` of the napi package the
+  project depends on (read from its `.path`, the project's `zig-pkg/` or
+  Zig's global cache, tarballs included; else the CLI's own requirement) -
+  the same 0.x minor, at least that patch; Node.js and npm; `package.json`
+  (`name`, `version`, the `napi` section, the addon name against
+  `addAddon`'s `.name` in `build.zig`, `napi.targets`); `build.zig` and the
+  `napi` dependency in `build.zig.zon` (URL and hash, or path), and whether
+  the Zig package and the CLI come from the same release; the
+  `npm/<target>/` packages and `optionalDependencies` pins against the
+  targets and the version; the Android NDK for `android-arm64`, a note on
+  the macOS SDK when `darwin-*` targets are cross-compiled, and the emnapi
+  packages for wasm targets. Exit code 1 on errors; `--json` for tools.
+
+### Changed
+
+- `napi-zig publish` names `napi-zig version` as the fix when a platform
+  package or an `optionalDependencies` pin does not carry the main
+  package's version (it already refused to publish them).
+
 ### Fixed
 
 - **A wasm package's `.` had no declarations with Node.js's module
@@ -35,18 +85,6 @@ what the version number covers.
   1.17 over where `.` and `browser.mjs` are still the generated ones. The
   1.16 re-exports (`<package>/<target>`, `/load`, `/wasm`, `/worker`) are
   checked to resolve through the main package in every mode.
-
-### Added
-
-- **A type-checking matrix in the CLI's tests.** The packed packages of
-  a new project, installed as npm (flat) and pnpm (isolated) lay them out,
-  are compiled with `node16`, `nodenext`, `bundler` and `bundler` with
-  `"module": "preserve"`, from an ES module app (`"type": "module"`) and a
-  CommonJS one, declarations included (`cli/test/type-matrix.mjs`,
-  `cli/test/types/matrix/`); a few seconds. Where
-  `@arethetypeswrong/cli` is installed (a new dev dependency of the
-  repository, pinned to 0.18.5) it checks the tarballs too. New projects'
-  `.gitignore` covers the generated `.d.cts`.
 
 ## [1.16.0]
 

@@ -290,6 +290,8 @@ describe('napi-zig', () => {
     assert.match(readFileSync(join(project, 'browser.mjs'), 'utf8'), /export \{ default, load \} from '@acme\/hello-zig-wasm32-wasi'/)
     assert.match(readFileSync(join(project, 'browser.d.mts'), 'utf8'), /^export \{ default, load \} from '@acme\/hello-zig-wasm32-wasi'$/m)
     assert.match(readFileSync(join(project, 'build.zig.zon'), 'utf8'), /\.name = \.hello_zig,/)
+    // "npm version <type>" keeps the platform packages in step.
+    assert.equal(pkg.scripts.version, 'napi-zig version')
     // The workflow: no retired runner, current Node.js versions, darwin-x64
     // tested with an x64 Node.js on Apple silicon, every job time-limited.
     const workflow = readFileSync(join(project, '.github', 'workflows', 'ci.yml'), 'utf8')
@@ -302,6 +304,14 @@ describe('napi-zig', () => {
     assert.match(workflow, /^permissions:\n {2}contents: read$/m)
     assert.equal(napiZig(['new', '@acme/hello-zig'], tmp).status, 1, 'refuses to overwrite')
     assert.equal(napiZig(['new', 'Not A Name'], tmp).status, 1)
+  })
+
+  test('doctor finds nothing wrong with a new project', () => {
+    const result = napiZig(['doctor', '--json'], project)
+    assert.equal(result.status, 0, result.output)
+    const report = JSON.parse(result.stdout)
+    assert.deepEqual(report.checks.filter((check) => check.status === 'error'), [])
+    assert.ok(report.checks.some((check) => check.status === 'ok' && /^Zig 0\.17\./.test(check.message)), result.stdout)
   })
 
   test('build produces a loadable addon and declarations for the host', { timeout: 300_000 }, () => {

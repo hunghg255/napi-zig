@@ -56,7 +56,7 @@ export function publishPlan(project) {
     const expectedName = platformPackageName(pkg, id)
     if (manifest.name !== expectedName) problems.push(`npm/${id}: name is ${manifest.name}, expected ${expectedName}`)
     if (manifest.version !== pkg.version) {
-      problems.push(`npm/${id}: version ${manifest.version} does not match ${pkg.version} (re-run "napi-zig artifacts")`)
+      problems.push(`npm/${id}: version ${manifest.version} does not match ${pkg.version} (run "napi-zig version" to sync it)`)
     }
     for (const file of packageFiles(project, target)) {
       if (!existsSync(join(dir, file))) {
@@ -70,7 +70,7 @@ export function publishPlan(project) {
       }
     }
     if (pkg.optionalDependencies?.[expectedName] !== pkg.version) {
-      problems.push(`package.json: optionalDependencies["${expectedName}"] should be "${pkg.version}"`)
+      problems.push(`package.json: optionalDependencies["${expectedName}"] should be "${pkg.version}" (run "napi-zig version" to sync it)`)
     }
     dirs.push(dir)
   }
