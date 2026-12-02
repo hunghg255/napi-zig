@@ -67,12 +67,20 @@ what the version number covers.
   per side. So a loop of `await writer.write()`, `stream.pipeline` or
   `pipeThrough` through a duplex and `for await` over its readable side
   no longer wait for a thread to wake per chunk. New `bench` rows,
-  alternating the 1.18 and new builds in one process: RESULTS. The wait
+  alternating the 1.18 and new builds in one process (medians of 21
+  rounds; bench/README.md): a loop of `await writer.write(n)` into a sink
+  17.6k -> 185.1k chunks/s, a transform through `pipeThrough` 7.1k ->
+  65.6k, a concurrent duplex 15.8k -> 74.7k under Node.js 22; 16.6k ->
+  149.6k, 5.8k -> 59.9k and 18.7k -> 97.4k under Bun 1.4.5 (similar under
+  1.4.4), with 3-5x less CPU time per chunk. The wait
   is bounded as for iterators (never after an error, a `.pending` step,
   the end of a concurrent duplex's readable side, a sink's close or an
   abort; back-off after a wait in vain; at most two waiting pool threads
-  in the process), and an `fs.stat` loop running next to a stream kept
-  STAT. Ordering, backpressure (`high_water_mark`), half-close,
+  in the process). An `fs.stat` loop running next to the streams is not
+  starved but gets fewer event-loop turns, which the streams now keep
+  busy: 5.8k calls/s next to one write loop (1.18: 15.7k, while the sink
+  ran 8x faster), 2.0k next to four (7.1k); more than before next to a
+  transform (21.7k against 14.7k). Ordering, backpressure (`high_water_mark`), half-close,
   abort/cancel and their reasons, `napi.Poll` / `napi.Waker` parked
   steps, errors, which side a step in flight keeps reachable, and when
   `deinit` runs are unchanged. Natively only: WebAssembly queues every

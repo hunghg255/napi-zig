@@ -356,7 +356,9 @@ items come* above): the pool thread that ran a step waits a little for
 the next one, so a loop of `await writer.write()`, `pipeThrough` or
 `pipeline` through a duplex, or a `for await` over its readable side
 hands each step straight to that thread. A transform, which takes up to
-three steps per chunk, gains the most: STREAMS_NUMBERS. The same bounds
+three steps per chunk, gains the most. Under Node.js on a 4-core machine,
+a write loop went from about 18k to 185k chunks per second and a transform
+through `pipeThrough` from about 7k to 66k (Bun: about 9x and 10x). The same bounds
 apply (at most two waiting pool threads, back-off after a wait in vain,
 never after an error, a `.pending` step or the end), and nothing changes
 in what you write.
