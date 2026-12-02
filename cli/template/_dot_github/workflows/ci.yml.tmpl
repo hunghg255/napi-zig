@@ -6,8 +6,19 @@
 # Apple silicon runner with an x64 Node.js, which runs under Rosetta 2
 # (GitHub is retiring its Intel macOS runners; while it has them,
 # `macos-15-intel` with the default architecture would do as well).
+{{#WASM}}
+#
+# The WebAssembly builds are built with the rest and tested on every OS
+# (test/wasm.test.mjs: through the Node.js loader, and the single-threaded
+# one through the loader browsers use), with emnapi from devDependencies.
+{{/WASM}}
 #
 # Publishing needs an npm automation token in the NPM_TOKEN repository secret.
+{{^NPM}}
+#
+# Dependencies are installed without a frozen lockfile, so that the first
+# push works before one is committed; once it is, make the installs strict.
+{{/NPM}}
 name: CI
 
 on:
@@ -21,6 +32,10 @@ permissions:
 
 env:
   ZIG_VERSION: 0.17.1
+{{#YARN}}
+  # Yarn 2+ installs nothing new in CI by default.
+  YARN_ENABLE_IMMUTABLE_INSTALLS: 'false'
+{{/YARN}}
 
 jobs:
   build:
@@ -34,8 +49,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install
-      - run: npx napi-zig build --all
+{{#PNPM}}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+{{/PNPM}}
+{{#YARN}}
+      - run: corepack enable
+{{/YARN}}
+{{#BUN}}
+      - uses: oven-sh/setup-bun@v2
+{{/BUN}}
+      - run: {{CI_INSTALL}}
+      - run: {{EXEC}} napi-zig build --all
       - uses: actions/upload-artifact@v4
         with:
           name: binaries
@@ -45,10 +71,14 @@ jobs:
             *.node
             *.wasm
             *.wasm32-wasi*.cjs
+{{#WASM}}
+            *.wasm32-wasi*.mjs
+{{/WASM}}
             *.wasm32-wasi*.d.mts
             index.d.ts
             index.mjs
           if-no-files-found: error
+{{#TESTS}}
 
   test:
     needs: build
@@ -57,15 +87,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
-        node: [20, 22, 24]
-        arch: [native]
+        os: [{{TEST_OS}}]
+        node: [{{TEST_NODE}}]
+        arch: [{{TEST_ARCH}}]
+{{#MAC_X64}}
         include:
           # darwin-x64: an x64 Node.js under Rosetta 2 on Apple silicon.
           # (A value of its own for arch, so that this is one more job.)
           - os: macos-latest
             node: 22
             arch: x64
+{{/MAC_X64}}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -75,13 +107,31 @@ jobs:
           # (Empty: the runner's own architecture.)
           architecture: ${{ matrix.arch != 'native' && matrix.arch || '' }}
       - run: node -p "process.platform + '-' + process.arch"
+{{#TEST_INSTALL}}
+{{#PNPM}}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+{{/PNPM}}
+{{#YARN}}
+      - run: corepack enable
+{{/YARN}}
+{{#BUN}}
+      - uses: oven-sh/setup-bun@v2
+{{/BUN}}
+{{#WASM}}
+      # emnapi, which the wasm builds' loaders need.
+{{/WASM}}
+      - run: {{CI_INSTALL}}
+{{/TEST_INSTALL}}
       - uses: actions/download-artifact@v4
         with:
           name: binaries
-      - run: npm test
+      - run: {{TEST}}
+{{/TESTS}}
 
   publish:
-    needs: test
+    needs: {{PUBLISH_NEEDS}}
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -94,11 +144,22 @@ jobs:
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
-      - run: npm install
+{{#PNPM}}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+{{/PNPM}}
+{{#YARN}}
+      - run: corepack enable
+{{/YARN}}
+{{#BUN}}
+      - uses: oven-sh/setup-bun@v2
+{{/BUN}}
+      - run: {{CI_INSTALL}}
       - uses: actions/download-artifact@v4
         with:
           name: binaries
-      - run: npx napi-zig artifacts
-      - run: npx napi-zig publish --provenance
+      - run: {{EXEC}} napi-zig artifacts
+      - run: {{EXEC}} napi-zig publish --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

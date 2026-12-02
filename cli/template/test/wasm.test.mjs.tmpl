@@ -1,0 +1,42 @@
+// The WebAssembly builds in "napi.targets", as `{{RUN}} build:wasm` writes
+// them next to package.json: through the Node.js loader (what index.js
+// falls back to where no native binary fits) and, for the single-threaded
+// one, through the loader browsers and bundlers use (given the .wasm's
+// bytes, as there is no web server here; demo/ loads it in a browser).
+// Skipped until they are built.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+
+const require = createRequire(import.meta.url)
+const ADDON = '{{ADDON_NAME}}'
+const file = (name) => fileURLToPath(new URL(`../${name}`, import.meta.url))
+
+function check(addon) {
+  assert.equal(addon.sum(2, 3), 5)
+  assert.equal(addon.greet('wasm'), 'Hello, wasm!')
+  assert.equal(new addon.Counter(41).inc(), 42)
+}
+
+for (const id of [{{WASM_LIST}}]) {
+  const wasm = file(`${ADDON}.${id}.wasm`)
+  const skip = !existsSync(wasm) && `${ADDON}.${id}.wasm is not built yet ({{RUN}} build:wasm)`
+  const threaded = id === 'wasm32-wasi-threads'
+
+  test(`${id} in Node.js`, { skip }, async () => {
+    const addon = require(file(`${ADDON}.${id}.cjs`))
+    check(addon)
+    // napi.Async needs threads: the single-threaded build has none.
+    if (threaded) assert.equal(await addon.fib(20), 6765)
+  })
+
+  // (The threaded browser loader starts Web Workers: browsers only.)
+  if (!threaded) {
+    test(`${id} through the browser loader`, { skip }, async () => {
+      const { load } = await import(new URL(`../${ADDON}.${id}.browser-load.mjs`, import.meta.url))
+      check(await load({ wasm: readFileSync(wasm) }))
+    })
+  }
+}

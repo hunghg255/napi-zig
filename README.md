@@ -114,6 +114,10 @@ npm test
 
 Project sinh ra có sẵn `src/lib.zig`, `build.zig`, loader `index.js`, test và
 workflow GitHub Actions (build mọi nền tảng, test, publish).
+`new --wasm [--threads]` thêm bản WebAssembly kèm trang demo trên trình
+duyệt, `--targets <danh sách>` chọn target ban đầu, `--no-ci` bỏ workflow,
+`--package-manager pnpm|yarn|bun` đổi lệnh trong workflow (1.19, thử
+nghiệm; xem [cli/README.md](cli/README.md#starting-points)).
 
 ### Tự cấu hình
 
@@ -1444,6 +1448,10 @@ npx @hunghg255/napi-zig-cli new my-addon && cd my-addon
 zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.18.0
 npm install && npm run build && npm test
 ```
+
+(`new --wasm` adds the WebAssembly build and a browser demo; `--targets`,
+`--no-ci` and `--package-manager pnpm|yarn|bun` pick other starting points:
+see [cli/README.md](cli/README.md#starting-points), 1.19, experimental.)
 
 The root file registers its exports with `comptime { napi.module(@This()); }`;
 without it the build stops with that fix (an addon that would only load as

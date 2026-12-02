@@ -578,7 +578,13 @@ pub fn declarations(gpa, comptime Root: type, source: ?*const SourceInfo) ![]u8
     when `deinit` runs are the engine's and unchanged; the lane only
     changes which thread runs a step and how its result travels, and it
     holds the engine's box (a reference of its own) until its work
-    completes. Not on WebAssembly, whose pool is napi-zig's own.
+    completes. A post made as the env goes away may never be dispatched
+    (Bun drops the calls still queued when it tears a worker down, and
+    the step would then hold the iterator for good), so a post carries
+    the pool job rather than the lane: the work's completion, which every
+    host runs, delivers a result still on its way itself, and the job
+    stays until that post's dispatch, which only frees it (1.19). Not on
+    WebAssembly, whose pool is napi-zig's own.
 
     1.19 runs the steps of `Sink` and `Duplex` the same way, through the
     same `Lane` rather than a copy: a sink or transform has one lane for

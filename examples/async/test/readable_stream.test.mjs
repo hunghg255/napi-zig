@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { addon, gc } from '../load.mjs'
+import { addon, collectUntil, gc, runtime } from '../load.mjs'
 
 const turn = () => new Promise((resolve) => setTimeout(resolve, 1))
 
@@ -8,14 +8,6 @@ const turn = () => new Promise((resolve) => setTimeout(resolve, 1))
 async function eventually(condition, what) {
   for (let attempt = 0; attempt < 5000 && !condition(); attempt++) await turn()
   assert.ok(condition(), what)
-}
-
-async function collectUntil(condition) {
-  for (let attempt = 0; attempt < 40 && !condition(); attempt++) {
-    gc()
-    await new Promise((resolve) => setImmediate(resolve))
-  }
-  return condition()
 }
 
 // Through a reader rather than `for await`, which not every host has on
@@ -142,24 +134,44 @@ describe('ReadableStream from Zig (napi.ReadableStream)', () => {
     feed.end()
   })
 
-  test('deinit runs once an ended or abandoned stream is collected', async () => {
-    await collectUntil(() => addon.liveAsyncIterators() === 0)
+  test('deinit runs once a stream is over, or once an abandoned one is collected', async () => {
+    await collectUntil(() => addon.liveAsyncIterators() === 0, { timeoutMs: 1000 })
     const before = addon.liveAsyncIterators()
+
+    // Cancelled or read to the end, and still referenced: deinit runs
+    // without a collection (1.15).
     const kept = []
+    for (let i = 0; i < 5; i++) {
+      const stream = addon.upperStream('a b c', 2)
+      await stream.cancel()
+      kept.push(stream)
+    }
+    const done = addon.upperStream('ab', 1)
+    await readAll(done)
+    kept.push(done)
+    await eventually(() => addon.liveAsyncIterators() <= before, `live=${addon.liveAsyncIterators()} before=${before}`)
+
+    // Dropped before the end, read from or not: deinit runs once the
+    // stream is collected.
+    const abandoned = 10
     await (async () => {
-      for (let i = 0; i < 5; i++) await addon.upperStream('a b c', 2).getReader().read()
-      for (let i = 0; i < 5; i++) addon.upperStream('abc', 1)
-      // Cancelled or finished, but the stream object is still referenced.
-      for (let i = 0; i < 5; i++) {
-        const stream = addon.upperStream('a b c', 2)
-        await stream.cancel()
-        kept.push(stream)
-      }
-      const done = addon.upperStream('ab', 1)
-      await readAll(done)
-      kept.push(done)
+      for (let i = 0; i < abandoned / 2; i++) await addon.upperStream('a b c', 2).getReader().read()
+      for (let i = 0; i < abandoned / 2; i++) addon.upperStream('abc', 1)
     })()
-    assert.ok(await collectUntil(() => addon.liveAsyncIterators() <= before), `live=${addon.liveAsyncIterators()} before=${before}`)
+    // Bun's collector scans the native stack conservatively. Collecting
+    // between setImmediate turns (as this test did up to 1.18), it kept
+    // the last of them alive for good in about 1 run in 100 of this file,
+    // and in up to 1 in 3 after other stream tests: always the very last
+    // stream, never another. A heap snapshot then shows it with no
+    // referrer and no root but the stack scan; creating the streams in a
+    // deeper frame or zeroing the dead stack below the test does not
+    // release it, while going back to the event loop another way (a timer,
+    // as collectUntil does) or Bun.shrink() does: the stale word is in a
+    // live native frame of the event loop, out of the test's reach. So one
+    // may remain there; V8 scans precisely.
+    const slack = runtime === 'bun' ? 1 : 0
+    const released = await collectUntil(() => addon.liveAsyncIterators() - before <= slack, { timeoutMs: 2000 })
+    assert.ok(released, `${addon.liveAsyncIterators() - before} of ${abandoned} abandoned streams not released`)
     assert.equal(kept.length, 6)
   })
 })
