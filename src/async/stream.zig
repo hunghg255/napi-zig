@@ -350,6 +350,11 @@ fn Engine(comptime T: type, comptime duplex: bool) type {
             /// thread; the wake frees the memory.
             dead: bool = false,
 
+            /// The steps run through lanes (1.19; not on WebAssembly): one
+            /// for a transform or sink, one per side for a concurrent
+            /// duplex.
+            runners: if (step.Lane.enabled) [runner_count]Runner else void = undefined,
+
             fn release(box: *Box, env: Env) void {
                 box.refs -= 1;
                 if (box.refs != 0) return;
@@ -362,6 +367,9 @@ fn Engine(comptime T: type, comptime duplex: bool) type {
                     if (box.current_write) |w| w.discard();
                 }
                 box.abort.deinit(config.allocator);
+                if (step.Lane.enabled) {
+                    for (&box.runners) |*r| r.arena.deinit();
+                }
                 if (@hasDecl(T, "deinit")) box.state.deinit();
                 // A waker may be called until `deinit` returns, so a wake
                 // posted just before may still be on its way.
@@ -427,6 +435,9 @@ fn Engine(comptime T: type, comptime duplex: bool) type {
         pub fn create(env: Env, state: T, writable_hwm: u32, readable_hwm: u32) Error!c.napi_value {
             const box = try config.allocator.create(Box);
             box.* = .{ .state = state, .refs = 1 };
+            if (step.Lane.enabled) {
+                for (&box.runners) |*r| r.* = .{ .box = box };
+            }
             if (polls) box.hub = .{ .tsfn = null, .instance = undefined, .serial = 0, .on_wake = &onWake };
             // Until the sink owns it, the box is released here.
             var sink_owned = false;
@@ -588,18 +599,18 @@ fn Engine(comptime T: type, comptime duplex: bool) type {
             if (concurrent) {
                 if (box.aborted or box.errored) return;
                 if (!box.busy.contains(.read) and box.pending.contains(.pull) and !box.readable_done) {
-                    try begin(env, box, .read, null, Read, readWork, .{box}, readDone);
+                    try begin(env, box, .read, null);
                 }
                 if (!box.busy.contains(.write)) try nextWrite(env, box);
                 return;
             }
             if (box.abort.items.len > 0 and !box.aborted) {
                 box.aborted = true;
-                return begin(env, box, .abort, null, void, abortWork, .{box}, abortDone);
+                return begin(env, box, .abort, null);
             }
             if (box.aborted or box.errored) return;
             if (duplex and box.pending.contains(.pull) and !box.starved and !box.readable_done) {
-                return begin(env, box, .read, null, Read, readWork, .{box}, readDone);
+                return begin(env, box, .read, null);
             }
             return nextWrite(env, box);
         }
@@ -624,34 +635,26 @@ fn Engine(comptime T: type, comptime duplex: bool) type {
                 if (write_polls) {
                     // The chunk outlives the attempts; `stepOver` frees it.
                     box.current_write = w;
-                    return begin(env, box, .write, null, void, pollWriteWork, .{box}, writeDone) catch |err| {
+                    return begin(env, box, .poll_write, null) catch |err| {
                         box.current_write = null;
                         w.discard();
                         return err;
                     };
                 }
-                // (`begin` owns the arena, also when it fails.)
-                return begin(env, box, .write, w.arena, void, writeWork, .{ box, w.chunk }, writeDone);
+                // (`begin` owns the write, also when it fails.)
+                return begin(env, box, .write, w);
             }
             if (box.pending.contains(.close)) {
                 box.closing = true;
-                return begin(env, box, .write, null, void, closeWork, .{box}, closeDone) catch |err| {
+                return begin(env, box, .close, null) catch |err| {
                     box.closing = false;
                     return err;
                 };
             }
         }
 
-        fn begin(
-            env: Env,
-            box: *Box,
-            comptime lane: Lane,
-            arena: ?*ArenaAllocator,
-            comptime R: type,
-            comptime func: anytype,
-            args: anytype,
-            comptime done: fn (*Box, Env, step.Outcome) void,
-        ) Error!void {
+        fn begin(env: Env, box: *Box, comptime kind: Kind, w: ?Write) Error!void {
+            const lane = comptime kind.lane();
             box.busy.insert(lane);
             box.refs += 1;
             errdefer {
@@ -659,12 +662,155 @@ fn Engine(comptime T: type, comptime duplex: bool) type {
                 box.refs -= 1;
             }
             if (polls and lane != .abort) box.started_at[laneIndex(lane)] = box.hub.epochNow();
-            if (arena) |a| {
-                try step.runIn(env, a, R, func, args, box, done);
-            } else {
-                try step.run(env, R, func, args, box, done);
-            }
+            try launch(env, box, kind, w);
             root(env, box, lane);
+        }
+
+        /// What a step does.
+        const Kind = enum {
+            read,
+            write,
+            /// A write that may return `.pending` (its chunk is in
+            /// `current_write`).
+            poll_write,
+            close,
+            abort,
+
+            fn lane(kind: Kind) Lane {
+                return switch (kind) {
+                    .read => .read,
+                    .write, .poll_write, .close => .write,
+                    .abort => .abort,
+                };
+            }
+        };
+
+        /// Runs a step of `kind` on the pool; its `...Done` gets the
+        /// outcome. Takes ownership of `w` (a `.write`'s), also on
+        /// failure; if this fails, nothing runs.
+        fn launch(env: Env, box: *Box, comptime kind: Kind, w: ?Write) Error!void {
+            if (step.Lane.enabled) {
+                const r = runnerOf(box, kind.lane());
+                r.kind = kind;
+                r.write = w;
+                return r.lane.start(env) catch |err| {
+                    r.write = null;
+                    if (w) |owned| owned.discard();
+                    return err;
+                };
+            }
+            return switch (kind) {
+                .read => step.run(env, Read, readWork, .{box}, box, readDone),
+                // (`runIn` owns the arena, also when it fails.)
+                .write => step.runIn(env, w.?.arena, void, writeWork, .{ box, w.?.chunk }, box, writeDone),
+                .poll_write => step.run(env, void, pollWriteWork, .{box}, box, writeDone),
+                .close => step.run(env, void, closeWork, .{box}, box, closeDone),
+                .abort => step.run(env, void, abortWork, .{box}, box, abortDone),
+            };
+        }
+
+        // --- steps through a lane (`step.Lane`, 1.19) -------------------------
+
+        /// A sink or a transform runs one step at a time, all on one lane;
+        /// a concurrent duplex has one lane per side.
+        const runner_count = if (concurrent) 2 else 1;
+
+        /// One lane's steps. The JS thread sets `kind` and `write` before
+        /// it starts a step; the pool thread that runs it sets `result`.
+        const Runner = struct {
+            lane: step.Lane = .{ .vtable = &runner_vtable },
+            box: *Box,
+            kind: Kind = .read,
+            /// A `.write`'s chunk and arena (its allocator).
+            write: ?Write = null,
+            /// The other steps' allocator, reset once a result is
+            /// delivered.
+            arena: ArenaAllocator = .init(config.allocator),
+            result: anyerror!Read = nothing,
+        };
+
+        const runner_vtable: step.Lane.VTable = .{ .run = runnerRun, .deliver = runnerDeliver, .hold = runnerHold, .release = runnerRelease };
+
+        /// What a step's arena keeps for the next step.
+        const retained_arena = 16 * 1024;
+
+        /// The result of a step that is not a read.
+        const nothing: Read = .{ .item = if (duplex) null else {} };
+
+        fn runnerOf(box: *Box, lane: Lane) *Runner {
+            return &box.runners[if (concurrent) laneIndex(lane) else 0];
+        }
+
+        fn laneRunner(lane: *step.Lane) *Runner {
+            return @alignCast(@fieldParentPtr("lane", lane));
+        }
+
+        /// On a pool thread: one step. Returns whether another is likely
+        /// to follow at once: not after an error, a step that returned
+        /// `.pending`, the end of a concurrent duplex's readable side, a
+        /// sink's close or an abort.
+        fn runnerRun(lane: *step.Lane) bool {
+            const r = laneRunner(lane);
+            const box = r.box;
+            const alloc = r.arena.allocator();
+            r.result = switch (r.kind) {
+                .read => readWork(alloc, box),
+                .write => if (writeWork(r.write.?.arena.allocator(), box, r.write.?.chunk)) nothing else |err| err,
+                .poll_write => if (pollWriteWork(alloc, box)) nothing else |err| err,
+                .close => if (closeWork(alloc, box)) nothing else |err| err,
+                .abort => blk: {
+                    abortWork(box);
+                    break :blk nothing;
+                },
+            };
+            _ = r.result catch return false;
+            return switch (r.kind) {
+                .read => !(read_polls and box.returned_pending[laneIndex(.read)].load(.acquire)) and
+                    (!concurrent or box.produced.load(.acquire)),
+                .write, .poll_write => !(write_polls and box.returned_pending[laneIndex(.write)].load(.acquire)),
+                .close => duplex and !concurrent,
+                .abort => false,
+            };
+        }
+
+        /// On the JS thread: hands the step's outcome to its `...Done`
+        /// (`ran` false: the env cancelled it before it ran).
+        fn runnerDeliver(lane: *step.Lane, env: Env, ran: bool) void {
+            const r = laneRunner(lane);
+            const box = r.box;
+            const kind = r.kind;
+            // (A null reason: not even the error object could be made.)
+            const outcome: step.Outcome = if (!ran)
+                .{ .rejected = env.createZigError(error.AsyncWorkCancelled) catch null }
+            else if (r.result) |value|
+                if (kind != .read)
+                    .{ .resolved = env.getUndefined() catch null }
+                else if (value.toNapi(env)) |converted| .{ .resolved = converted } else |err| .{
+                    .rejected = env.takeException() orelse (env.createZigError(err) catch null),
+                }
+            else |err|
+                .{ .rejected = env.createZigError(err) catch null };
+            // Freed first: the `...Done` may start the next step on this
+            // lane.
+            if (r.write) |w| {
+                r.write = null;
+                w.discard();
+            }
+            _ = r.arena.reset(.{ .retain_with_limit = retained_arena });
+            switch (kind) {
+                .read => readDone(box, env, outcome),
+                .write, .poll_write => writeDone(box, env, outcome),
+                .close => closeDone(box, env, outcome),
+                .abort => abortDone(box, env, outcome),
+            }
+        }
+
+        fn runnerHold(lane: *step.Lane, _: Env) void {
+            laneRunner(lane).box.refs += 1;
+        }
+
+        fn runnerRelease(lane: *step.Lane, env: Env) void {
+            laneRunner(lane).box.release(env);
         }
 
         fn stepOver(env: Env, box: *Box, lane: Lane) void {
@@ -692,11 +838,8 @@ fn Engine(comptime T: type, comptime duplex: bool) type {
         fn rerun(env: Env, box: *Box, comptime lane: Lane) void {
             box.started_at[laneIndex(lane)] = box.hub.epochNow();
             const started = switch (lane) {
-                .read => step.run(env, Read, readWork, .{box}, box, readDone),
-                .write => if (box.closing)
-                    step.run(env, void, closeWork, .{box}, box, closeDone)
-                else
-                    step.run(env, void, pollWriteWork, .{box}, box, writeDone),
+                .read => launch(env, box, .read, null),
+                .write => if (box.closing) launch(env, box, .close, null) else launch(env, box, .poll_write, null),
                 .abort => unreachable,
             };
             started catch |err| {

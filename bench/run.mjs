@@ -122,6 +122,20 @@ const js = {
   countTo: function* countTo(limit) {
     for (let i = 0; i < limit; i++) yield i
   },
+  tally: () => {
+    let total = 0
+    return new WritableStream({
+      write(n) {
+        total += n
+      },
+    })
+  },
+  doubler: () =>
+    new TransformStream({
+      transform(n, controller) {
+        controller.enqueue(n * 2)
+      },
+    }),
 }
 
 const implementations = { 'plain JS': js }
@@ -191,6 +205,32 @@ function callsFromThread(m, count) {
       if (seen === count) resolve(seen)
     })
   })
+}
+
+// Writes 0 ... count - 1 to a sink, one `await writer.write()` at a time.
+async function writeLoop(m, count) {
+  const writer = m.tally().getWriter()
+  for (let i = 0; i < count; i++) await writer.write(i)
+  await writer.close()
+  return count
+}
+
+// 0 ... count - 1 as a ReadableStream.
+function numbers(count) {
+  let i = 0
+  return new ReadableStream({
+    pull(controller) {
+      controller.enqueue(i++)
+      if (i === count) controller.close()
+    },
+  })
+}
+
+// Pipes 0 ... count - 1 through a duplex and sums what comes out.
+async function sumThrough(duplex, count) {
+  let total = 0
+  for await (const n of numbers(count).pipeThrough(duplex)) total += n
+  return total
 }
 
 async function sumRange(m, limit) {
@@ -355,6 +395,34 @@ const workloads = [
     scale: 1000,
     uses: 'RangeGen',
     run: (m) => sumAsync(new m.RangeGen(1000)),
+    expected: 499500,
+  },
+  {
+    group: 'Streams',
+    name: 'await writer.write(n) x 1000',
+    note: 'napi.Sink, each write on the pool (JS: a WritableStream), per chunk',
+    async: true,
+    scale: 1000,
+    uses: 'tally',
+    run: (m) => writeLoop(m, 1000),
+    expected: 1000,
+  },
+  {
+    name: 'pipeThrough(doubler()) x 1000',
+    note: 'transform napi.Duplex, each step on the pool (JS: a TransformStream), per chunk',
+    async: true,
+    scale: 1000,
+    uses: 'doubler',
+    run: (m) => sumThrough(m.doubler(), 1000),
+    expected: 999000,
+  },
+  {
+    name: 'pipeThrough(echo()) x 1000',
+    note: 'concurrent napi.Duplex, reads and writes on two pool threads (napi-zig only), per chunk',
+    async: true,
+    scale: 1000,
+    uses: 'echo',
+    run: (m) => sumThrough(m.echo(), 1000),
     expected: 499500,
   },
   {
