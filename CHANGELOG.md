@@ -29,6 +29,15 @@ what the version number covers.
   round trip to the thread pool (~30 us) and the tag check is lost in it
   (`for await (range(1000))` unchanged within 1%).
 
+- **Benchmark tables regenerated** (`bench/README.md`, the summary in
+  `README.md`): five alternating `zig build bench` / `bench-bun` runs on
+  the same 4-core VM with napi-rs 3.16.3, now with the rows the tables
+  lacked - 1M-element arrays in and out, the async generator class
+  (`RangeGen`) and the sync iterators (`countTo`, `CountGen`), measured
+  with the change above. Ratios that moved are updated in the text (e.g.
+  `@Vector` 1.8x auto-vectorized C, call overhead within about 30% of C);
+  napi-rs is now about 20% ahead on the async iterator under Bun.
+
 ## [1.16.0]
 
 ### Added

@@ -1025,17 +1025,17 @@ thao tác mỗi giây (trung vị):
 
 | | napi-zig | C (Node-API) | napi-rs 3 |
 | --- | ---: | ---: | ---: |
-| `add(1, 2)` | 28.1M | 38.1M | 17.9M |
-| `greet('napi-zig')` | 13.5M | 8.8M | 7.3M |
-| `counter.inc()` (method) | 16.9M | 20.2M | 4.7M |
-| `sumBuffer(64 KiB)` (`@Vector`) | 534.7k | 379.3k | 177.3k |
-| `upperAscii` (chuỗi UTF-8 64 KiB vào và ra) | 8.4k | 5.1k | 7.7k |
-| `new Particle(x, y, z)` (tạo + GC) | 684.3k | 1.4M | 540.0k |
-| `summarizeOrders` (100 object lồng nhau) | 9.6k | - | 6.7k |
-| `await addAsync(1, 2)` | 32.4k | 31.4k | 30.0k |
-| thread-safe function, mỗi lần gọi | 2.7M | 3.0M | 1.4M |
+| `add(1, 2)` | 20.9M | 29.7M | 14.5M |
+| `greet('napi-zig')` | 11.1M | 7.0M | 5.5M |
+| `counter.inc()` (method) | 16.0M | 20.2M | 4.4M |
+| `sumBuffer(64 KiB)` (`@Vector`) | 593.5k | 334.5k | 155.7k |
+| `upperAscii` (chuỗi UTF-8 64 KiB vào và ra) | 9.1k | 5.2k | 7.3k |
+| `new Particle(x, y, z)` (tạo + GC) | 816.4k | 1.3M | 606.5k |
+| `summarizeOrders` (100 object lồng nhau) | 8.8k | - | 5.8k |
+| `await addAsync(1, 2)` | 36.8k | 37.2k | 36.4k |
+| thread-safe function, mỗi lần gọi | 1.7M | 1.8M | 1.3M |
 
-Chi phí gọi hàm cách C viết tay khoảng 25% (napi-zig kiểm tra kiểu/khoảng
+Chi phí gọi hàm cách C viết tay khoảng 30% (napi-zig kiểm tra kiểu/khoảng
 giá trị của mọi đối số) và nhanh hơn hoặc ngang napi-rs 3 ở hầu hết các
 workload (ngoại lệ: xem bench/README.md).
 
@@ -1442,7 +1442,7 @@ publishes them (`napi-zig publish --dry-run` to rehearse; a publish that
 stopped halfway resumes when run again, skipping what is on the registry). The loaders read
 the threaded module's memory bounds from the `.wasm` itself (1.7), so
 `"napi": { "wasm": ... }` in package.json is only an override now. Call overhead is within about
-25% of hand-written C, and napi-zig is ahead of or on par with napi-rs 3 on
+30% of hand-written C, and napi-zig is ahead of or on par with napi-rs 3 on
 almost every workload measured ([benchmarks](bench/README.md)). Large
 arrays are converted 1024 elements at a time, each chunk in a handle scope
 of its own, so their handle memory stays flat (#36; `zig build
