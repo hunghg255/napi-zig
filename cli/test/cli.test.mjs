@@ -497,6 +497,7 @@ process.exit(1)
     const singleFiles = [
       'hello-zig.wasm32-wasi.wasm',
       'hello-zig.wasm32-wasi.d.mts',
+      'hello-zig.wasm32-wasi.d.cts',
       'hello-zig.wasm32-wasi.cjs',
       'hello-zig.wasm32-wasi.browser.mjs',
       'hello-zig.wasm32-wasi.browser-load.mjs',
@@ -507,6 +508,7 @@ process.exit(1)
     const threadedFiles = [
       'hello-zig.wasm32-wasi-threads.wasm',
       'hello-zig.wasm32-wasi-threads.d.mts',
+      'hello-zig.wasm32-wasi-threads.d.cts',
       'hello-zig.wasm32-wasi-threads.cjs',
       'hello-zig.wasm32-wasi-threads.worker.cjs',
       'hello-zig.wasm32-wasi-threads.browser.mjs',
@@ -526,12 +528,16 @@ process.exit(1)
     assert.equal(single.name, '@acme/hello-zig-wasm32-wasi')
     assert.equal(single.main, 'hello-zig.wasm32-wasi.cjs')
     assert.equal(single.browser, 'hello-zig.wasm32-wasi.browser.mjs')
-    assert.deepEqual(single.exports['.'], {
-      node: './hello-zig.wasm32-wasi.cjs',
-      browser: './hello-zig.wasm32-wasi.browser.mjs',
-      import: './hello-zig.wasm32-wasi.browser.mjs',
-      default: './hello-zig.wasm32-wasi.cjs',
-    })
+    assert.equal(single.types, 'hello-zig.wasm32-wasi.d.cts')
+    // Each branch with its declarations (1.17): the CommonJS loader's are
+    // the addon's, as a CommonJS module.
+    const loaderEntry = { types: './hello-zig.wasm32-wasi.d.cts', default: './hello-zig.wasm32-wasi.cjs' }
+    const browserEntry = { types: './hello-zig.wasm32-wasi.browser.d.mts', default: './hello-zig.wasm32-wasi.browser.mjs' }
+    assert.deepEqual(single.exports['.'], { node: loaderEntry, browser: browserEntry, import: browserEntry, default: loaderEntry })
+    assert.equal(
+      readFileSync(join(project, 'npm', 'wasm32-wasi', 'hello-zig.wasm32-wasi.d.cts'), 'utf8'),
+      readFileSync(join(project, 'npm', 'wasm32-wasi', 'hello-zig.wasm32-wasi.d.mts'), 'utf8'),
+    )
     // For bundlers that copy neither assets nor workers by themselves (1.15),
     // with declarations (1.16).
     assert.deepEqual(single.exports['./load'], {

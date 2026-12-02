@@ -6,6 +6,7 @@ import {
   EMNAPI_DEPENDENCIES,
   EMNAPI_THREADS_DEPENDENCIES,
   MAIN_WASM_DIR,
+  addonCjsTypesName,
   addonTypesName,
   mainWasmExports,
   mainWasmFiles,
@@ -22,7 +23,7 @@ export function platformPackageName(pkg, id) {
 export function packageFiles(project, target) {
   const binary = binaryName(project.addonName, target)
   if (!target.wasm) return [binary]
-  return [binary, addonTypesName(project.addonName, target), ...Object.keys(wasmLoaderFiles(project, target))]
+  return [binary, addonTypesName(project.addonName, target), addonCjsTypesName(project.addonName, target), ...Object.keys(wasmLoaderFiles(project, target))]
 }
 
 /**
@@ -59,6 +60,7 @@ function addonTypesSource(project, target, outDir) {
  *   npm/wasm32-wasi/<name>.wasm32-wasi.browser.mjs
  *   npm/wasm32-wasi/<name>.wasm32-wasi.d.mts         (the addon's declarations, which
  *                                                     those of the browser modules use)
+ *   npm/wasm32-wasi/<name>.wasm32-wasi.d.cts         (the same, as the CommonJS loader's)
  *
  * The binaries are taken from `outDir` (default: next to package.json),
  * where `napi-zig build --out-dir` wrote them. A package under npm/ for a
@@ -103,8 +105,10 @@ export function artifacts(options) {
     else missing.push(binary)
     if (target.wasm) {
       const types = addonTypesSource(project, target, outDir)
-      if (types) copyFileSync(types, join(dir, addonTypesName(addonName, target)))
-      else missing.push(`${project.dts} (or ${addonTypesName(addonName, target)})`)
+      if (types) {
+        copyFileSync(types, join(dir, addonTypesName(addonName, target)))
+        copyFileSync(types, join(dir, addonCjsTypesName(addonName, target)))
+      } else missing.push(`${project.dts} (or ${addonTypesName(addonName, target)})`)
     }
     // (Generated afresh: they only depend on the project.)
     if (target.wasm) {
