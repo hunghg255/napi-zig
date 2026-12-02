@@ -7,3 +7,4 @@ export { TARGETS, DEFAULT_GLIBC, findTarget, hostTargetId, zigTriple, binaryName
 export { createUniversal, readUniversal, machoArch } from './macho.mjs'
 export { loadProject } from './project.mjs'
 export { version, incrementVersion } from './version.mjs'
+export { doctor, diagnose } from './doctor.mjs'

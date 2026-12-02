@@ -26,6 +26,21 @@ what the version number covers.
   (`npm version patch && git push --follow-tags`) is described in the CLI
   README and the CLI guide.
 
+- **`napi-zig doctor`** (experimental): a checklist (`✓`, `!`, `✗`) of
+  what building and publishing need, with a hint for each problem: Zig and
+  its version against the `minimum_zig_version` of the napi package the
+  project depends on (read from its `.path`, the project's `zig-pkg/` or
+  Zig's global cache, tarballs included; else the CLI's own requirement) -
+  the same 0.x minor, at least that patch; Node.js and npm; `package.json`
+  (`name`, `version`, the `napi` section, the addon name against
+  `addAddon`'s `.name` in `build.zig`, `napi.targets`); `build.zig` and the
+  `napi` dependency in `build.zig.zon` (URL and hash, or path), and whether
+  the Zig package and the CLI come from the same release; the
+  `npm/<target>/` packages and `optionalDependencies` pins against the
+  targets and the version; the Android NDK for `android-arm64`, a note on
+  the macOS SDK when `darwin-*` targets are cross-compiled, and the emnapi
+  packages for wasm targets. Exit code 1 on errors; `--json` for tools.
+
 ### Changed
 
 - `napi-zig publish` names `napi-zig version` as the fix when a platform

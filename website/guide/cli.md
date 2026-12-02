@@ -54,6 +54,7 @@ napi-zig build [--target <id>]... [--all] [--debug] [--optimize <m>] [--glibc <v
 napi-zig artifacts [--target <id>]... [--out-dir <dir>] [--clean]
 napi-zig publish [--dry-run] [--tag <tag>] [--otp <code>] [--provenance] [--access <a>]
 napi-zig version [<newversion> | major | minor | patch | premajor | preminor | prepatch | prerelease] [--preid <id>] [--dry-run] [--force]
+napi-zig doctor [--json]
 napi-zig targets
 ```
 
@@ -64,6 +65,7 @@ napi-zig targets
 | `artifacts` | creates `npm/<target>/` packages (with `os`, `cpu`, `libc`) and lists them in `optionalDependencies`; takes the binaries from `--out-dir` if `build` wrote them there; reports packages of targets no longer in `napi.targets`, and `--clean` removes them |
 | `publish` | verifies the packages, then `npm publish`es each platform package and finally the main one; `--dry-run` uploads nothing. A package whose version is already on the registry (`npm view`) is skipped, so after a partial failure - a network error, a rate limit - running it again publishes the rest; the main package goes out only once every platform package is there |
 | `version` | gives the main package and every `npm/<target>/` package one version and pins it in `optionalDependencies` (1.17): without an argument it syncs them to `package.json` (the form for npm's `version` script), with one it bumps them all - see [Releasing](#releasing) |
+| `doctor` | checks the toolchain and the project (1.17) - see [Checking the setup](#checking-the-setup) |
 | `targets` | lists the target ids |
 
 Configuration lives in `package.json`:
@@ -109,6 +111,42 @@ my-addon/                      the main package
 
 Each platform package declares `os` / `cpu` (and `libc` on Linux), so npm
 installs only the matching one from `optionalDependencies`.
+
+### Checking the setup
+
+`napi-zig doctor` prints what building and publishing need, as a
+checklist - `✓` fine, `!` a warning, `✗` an error, `i` a note - with a
+hint under each problem:
+
+```
+Toolchain
+  ✓ Node.js 22.12.0
+  ✗ Zig 0.16.0: the napi package needs Zig 0.17.x
+      install Zig 0.17.x from https://ziglang.org/download/
+  ✓ npm 10.9.0
+
+Project (/home/me/my-addon)
+  ✓ package.json: my-addon@0.1.0
+  ✓ addon name "my-addon": binaries my-addon.<target>.node
+  ✓ 8 targets: linux-x64-gnu, linux-arm64-gnu, ...
+
+Zig build
+  ✓ build.zig
+  ✓ napi dependency: git+https://github.com/hunghg255/napi-zig#v1.17.0
+  ...
+```
+
+| Section | Checks |
+| --- | --- |
+| Toolchain | Zig on `PATH` (or `NAPI_ZIG_ZIG`) against the `minimum_zig_version` of the napi package the project uses (from its `.path`, the project's `zig-pkg/` or Zig's cache; else the CLI's own, 0.17.x) - same minor version, since every 0.x Zig release breaks the build API; Node.js 18.17 or later; npm |
+| Project | `name`, a valid `version`, the `napi` section, the addon name against `addAddon`'s `.name` in `build.zig`, `napi.targets` known and unique, `main` |
+| Zig build | `build.zig`; the `napi` dependency in `build.zig.zon` (a `.url` needs its `.hash`, a `.path` must lead to the package); the napi Zig package and the CLI from the same release |
+| Platform packages | `npm/<target>/` names and versions, `optionalDependencies` pins (fix: `napi-zig version`), packages of targets no longer listed, targets not packaged yet |
+| Targets | the Android NDK for `android-arm64`; a note on the macOS SDK for `darwin-*` built elsewhere (an addon that links only libSystem needs none); the emnapi packages wasm targets need to run locally |
+
+The exit code is 1 when there is an error, so CI can run it before
+publishing. `--json` prints the report for tools:
+`{ ok, errors, warnings, dir, checks: [{ section, status, message, hint? }] }`.
 
 ### Releasing
 

@@ -35,7 +35,10 @@ npm install
 ```
 
 `zig fetch` thêm package napi-zig vào `build.zig.zon` (chỉ Zig biết hash
-của nó, nên CLI để bước này cho bạn). Project trông như sau:
+của nó, nên CLI để bước này cho bạn). Sau đó `npx napi-zig doctor` kiểm tra
+môi trường - phiên bản Zig so với bản package cần, phụ thuộc napi, phần
+`napi` trong `package.json` - và chỉ cách sửa những gì nó tìm thấy. Project
+trông như sau:
 
 ```
 my-addon/

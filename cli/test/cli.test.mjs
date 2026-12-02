@@ -295,6 +295,14 @@ describe('napi-zig', () => {
     assert.equal(napiZig(['new', 'Not A Name'], tmp).status, 1)
   })
 
+  test('doctor finds nothing wrong with a new project', () => {
+    const result = napiZig(['doctor', '--json'], project)
+    assert.equal(result.status, 0, result.output)
+    const report = JSON.parse(result.stdout)
+    assert.deepEqual(report.checks.filter((check) => check.status === 'error'), [])
+    assert.ok(report.checks.some((check) => check.status === 'ok' && /^Zig 0\.17\./.test(check.message)), result.stdout)
+  })
+
   test('build produces a loadable addon and declarations for the host', { timeout: 300_000 }, () => {
     const result = napiZig(['build', '--debug'], project)
     assert.equal(result.status, 0, result.output)

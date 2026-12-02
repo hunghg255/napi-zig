@@ -407,6 +407,7 @@ const addon = await load({
 | `napi.convert` (`canConvert`, `problem`, `isSupported`, ...) | Introspection helpers used by the framework itself. |
 | `napiAbandon(self, env)` hook | Resource release for arguments of aborted calls and (1.13) for results of `napi.Async` tasks that a signal aborted before they were converted. |
 | Programmatic CLI API (`import { build } from '@hunghg255/napi-zig-cli'`) | Provided for build scripts; option names may be refined. |
+| `napi-zig doctor` (1.17) | New: a checklist of the toolchain and the project, exit code 1 on errors, `--json` (`{ ok, errors, warnings, dir, checks: [{ section, status, message, hint? }] }`). Which checks run and their wording will change; the JSON fields and exit code are what to rely on. |
 | `napi-zig version` (1.17) | New: one version for the main and the `npm/<target>/` packages; without an argument it syncs them to `package.json` (for npm's `version` script), with one it bumps them all. Flags and messages may be refined. |
 | `darwin-universal` target id | The file format is standard; the loader lookup order may change. |
 | Target ids `linux-arm-gnueabihf`, `linux-riscv64-gnu`, `win32-ia32`, `freebsd-x64`, `android-arm64` (1.14) | New. `android-arm64` needs the Android NDK (`ANDROID_NDK_HOME`). CI runs the example suites as `arm-linux-gnueabihf` (under QEMU) and `x86-windows-gnu` binaries; the riscv64, FreeBSD and Android builds are only cross-compiled, not run. |

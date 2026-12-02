@@ -12,6 +12,7 @@ napi-zig publish [--dry-run]              npm publish the platform packages, the
                                           after a partial failure)
 napi-zig version [<newversion> | patch | minor | major | prerelease ...]
                                           one version for the main and the npm/<target>/ packages
+napi-zig doctor [--json]                  check Zig, Node.js, the project and its packages
 napi-zig targets                          list supported targets
 ```
 
@@ -100,6 +101,36 @@ the main package - `wasm/<target>/`, exported as `<package>/<target>`,
 `<package>/<target>/load`, `/wasm` and `/worker` - adding the subpaths to
 its `exports` map where missing and `wasm` to `files`. See "Bundlers" in
 docs/API.md.
+
+## Checking the setup
+
+`napi-zig doctor` (1.17) prints a checklist of what building and publishing
+need, with `✓` (fine), `!` (a warning), `✗` (an error) and `i` (a note),
+and a hint under each problem:
+
+- Zig on `PATH` (or `NAPI_ZIG_ZIG`) and its version against the
+  `minimum_zig_version` of the napi package the project depends on - found
+  at its `.path`, in the project's `zig-pkg/` or in Zig's global cache -
+  or else the one this CLI's release needs (0.17.x: every 0.x minor
+  release of Zig breaks the build API); Node.js (18.17 or later); npm;
+- `package.json`: `name`, a valid `version`, the `napi` section, the addon
+  name (does `build.zig` give it to `addAddon`?), known and unique
+  `napi.targets`, `main`;
+- `build.zig`, and the `napi` dependency in `build.zig.zon` (a `.url`
+  needs its `.hash`; a `.path` must lead to the package); a warning when
+  the napi Zig package and the CLI come from different releases;
+- `npm/<target>/` and `optionalDependencies`: names, versions equal to the
+  main package's (else: `napi-zig version`), packages of targets no longer
+  listed, targets not packaged yet;
+- per target: the Android NDK for `android-arm64`, a note on the macOS SDK
+  when `darwin-*` targets are cross-compiled, and the emnapi packages the
+  wasm targets need to run locally.
+
+It exits with code 1 if there is an error (warnings do not count), so CI
+can run it before a release. `--json` prints the report as
+`{ ok, errors, warnings, dir, checks: [{ section, status, message, hint? }] }`
+with `status` one of `ok`, `warning`, `error`, `info`. Outside a project only
+the toolchain is checked.
 
 ## Versions and releases
 
