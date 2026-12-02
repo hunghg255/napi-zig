@@ -83,8 +83,8 @@ pub fn zeroCopyBuffer(len: u32, fill: u8) !napi.OwnedBuffer {
 
 Zig 0.17.1 does not auto-vectorize a plain scalar loop the way clang and
 rustc do. For hot loops over large buffers, write the SIMD yourself - it is
-ten lines, and in the [benchmarks](/benchmarks) about 6.5x faster than the
-scalar loop and 1.5x faster than auto-vectorized C:
+ten lines, and in the [benchmarks](/benchmarks) 6-7x faster than the
+scalar loop and 1.6-1.8x faster than auto-vectorized C:
 
 ```zig
 /// Sums the bytes of a buffer with explicit SIMD.
