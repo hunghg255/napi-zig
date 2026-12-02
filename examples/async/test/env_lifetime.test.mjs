@@ -216,6 +216,29 @@ describe('a wait on a call whose env goes away (#44)', () => {
   }
 })
 
+describe('an async iterator reading ahead when its env goes away (1.19)', () => {
+  // An endless producer read ahead of a `for await` in a worker. The
+  // teardown can no longer keep what a step produces; before 1.19 the
+  // result was dropped and the next step queued, for as long as the
+  // producer went on, so that the worker never finished exiting (Node.js
+  // and Bun spun in their teardown).
+  for (const terminate of [false, true]) {
+    test(`the worker ${terminate ? 'is terminated' : 'exits'} while it reads`, { timeout: 60_000 }, async () => {
+      for (let round = 0; round < 5; round++) {
+        await inWorker(`
+          let n = 0
+          ;(async () => {
+            for await (const value of addon.countTo(4_000_000_000, 8)) {
+              if (++n !== 100) continue
+              parentPort.postMessage('reading')
+              ${terminate ? '' : `setTimeout(() => process.exit(0), ${round % 3})`}
+            }
+          })()`, { terminate })
+      }
+    })
+  }
+})
+
 describe('napi.InstanceData(T)', () => {
   test('is made on first use, kept, replaced and taken', () => {
     const [label, hits] = addon.envHit()

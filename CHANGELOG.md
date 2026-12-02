@@ -5,6 +5,24 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
+## [Unreleased]
+
+### Fixed
+
+- **A worker reading ahead from an async iterator never finished
+  exiting.** When a worker's env was torn down (`process.exit()` in the
+  worker, or `worker.terminate()`) while a `napi.AsyncIterator` with
+  `read_ahead` was filling its buffer, the result of each step could no
+  longer be kept (the env runs no JS any more), was dropped, and the next
+  step was queued: Node.js and Bun wait in their teardown for work on the
+  thread pool to finish, so for a long or endless producer the worker's
+  thread spun there and never exited (Deno was not affected). Present
+  since read-ahead came in (1.3). A read-ahead result that cannot be kept
+  now ends the iteration; outside a teardown (out of memory), the `next()`
+  after the items kept before it rejects with the error rather than the
+  item being skipped silently. Tested in
+  `examples/async/test/env_lifetime.test.mjs`, which hangs before the fix.
+
 ## [1.18.0]
 
 ### Added
