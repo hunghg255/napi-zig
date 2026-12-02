@@ -7,8 +7,9 @@ const std = @import("std");
 const ArenaAllocator = std.heap.ArenaAllocator;
 const c = @import("napi-sys");
 const config = @import("../core/config.zig");
-const Env = @import("../core/env.zig").Env;
-const Error = @import("../core/env.zig").Error;
+const env_mod = @import("../core/env.zig");
+const Env = env_mod.Env;
+const Error = env_mod.Error;
 const work = @import("work.zig");
 
 /// The outcome of a step: the result converted to JS, or the rejection
@@ -87,4 +88,223 @@ pub const Held = struct {
     pub fn deinit(self: Held, env: Env) void {
         _ = c.napi_delete_reference(env.raw, self.ref);
     }
+};
+
+/// One producer's steps (an async iterator's), each run on the pool like
+/// `run`'s, where the pool thread of a step may serve the next one too
+/// (1.18).
+///
+/// A step costs a round trip between the JS thread and a pool thread: the
+/// JS thread queues the work and a pool thread wakes up for it, then the
+/// pool thread reports back and the JS thread wakes up for that. When the
+/// consumer asks for the next item at once (a `for await` loop, a
+/// read-ahead buffer filling up), the pool thread that ran a step posts
+/// its result through a thread-safe function and then waits for the next
+/// step for up to 50 us, spinning rather than sleeping: the JS thread
+/// hands the step over without waking anyone, and the next result often
+/// arrives before the JS thread has gone back to sleep (a thread-safe
+/// function delivers its posts in a loop). If no step comes in time, the
+/// pool thread goes back to the pool and the next step is queued as
+/// before.
+///
+/// Waiting costs CPU on a pool thread and keeps that thread from other
+/// work (file system calls, other tasks), so it is bounded: after a wait in
+/// vain the next steps go straight back to the pool (1, then 2, 4... up to
+/// 64 steps with each miss in a row); a pool thread never waits after a
+/// step that ended the iteration, failed or returned `.pending`; at most
+/// two pool threads of the process wait at a time (one on a machine with
+/// two CPUs, none with one), whatever the number of iterators; and a pool
+/// thread gives itself back to the pool after 128 steps in a row, so that
+/// work queued behind it gets its turn. Not on WebAssembly (there `run` is
+/// used).
+pub const Lane = struct {
+    vtable: *const VTable,
+    state: std.atomic.Value(u8) = .init(idle),
+    /// Steps left before a pool thread waits again, and how many the next
+    /// wait in vain sets (pool threads only, one at a time).
+    skip: u8 = 0,
+    backoff: u8 = 0,
+    /// The env's thread-safe function for results, and the env's serial
+    /// (set by the first `start`).
+    tsfn: c.napi_threadsafe_function = null,
+    serial: u32 = 0,
+
+    pub const VTable = struct {
+        /// Pool thread: runs one step and keeps its result. Returns
+        /// whether another step may soon follow (false after the end, an
+        /// error or `.pending`).
+        run: *const fn (lane: *Lane) bool,
+        /// JS thread: the step is over; hands its result over (`ran`
+        /// false: it never ran - the env cancelled its work).
+        deliver: *const fn (lane: *Lane, env: Env, ran: bool) void,
+        /// JS thread: a pool job takes the lane (`hold`) and is done with
+        /// it (`release`); the lane's memory must stay in between.
+        hold: *const fn (lane: *Lane, env: Env) void,
+        release: *const fn (lane: *Lane, env: Env) void,
+    };
+
+    const idle: u8 = 0;
+    /// A pool thread waits for the next step.
+    const lingering: u8 = 1;
+    /// The JS thread gave the waiting pool thread a step.
+    const handed: u8 = 2;
+    /// A pool thread runs a step.
+    const running: u8 = 3;
+
+    /// How long a pool thread waits for the next step.
+    const linger_ns = 50 * std.time.ns_per_us;
+    const max_backoff: u8 = 64;
+
+    /// Steps one pool job runs at most before it gives its thread back.
+    const max_steps: u32 = 128;
+
+    /// How many pool threads may wait at once (0xff: not known yet):
+    /// 2, or 1 with two CPUs, 0 with one.
+    var max_lingering: std.atomic.Value(u8) = .init(0xff);
+    /// Pool jobs that have waited (and still run).
+    var lingering_jobs: std.atomic.Value(u32) = .init(0);
+
+    pub const enabled = !config.is_wasm;
+
+    /// JS thread: runs the next step (whose arguments the caller has set
+    /// up), on the pool thread that waits for it or queued. If this fails,
+    /// nothing runs.
+    pub fn start(lane: *Lane, env: Env) Error!void {
+        comptime std.debug.assert(enabled);
+        if (lane.state.cmpxchgStrong(lingering, handed, .acq_rel, .monotonic) == null) return;
+        if (lane.tsfn == null) try lane.setUp(env);
+        const job = try config.allocator.create(Job);
+        job.* = .{ .lane = lane };
+        errdefer config.allocator.destroy(job);
+        const name = try env.createString("napi-zig:async");
+        try env.check(c.napi_create_async_work(env.raw, null, name, &Job.execute, &Job.complete, job, &job.work));
+        errdefer _ = c.napi_delete_async_work(env.raw, job.work);
+        lane.state.store(running, .monotonic);
+        errdefer lane.state.store(idle, .monotonic);
+        try env.check(c.napi_queue_async_work(env.raw, job.work));
+        lane.vtable.hold(lane, env);
+    }
+
+    fn setUp(lane: *Lane, env: Env) Error!void {
+        const data = try env.instanceData();
+        if (data.step_tsfn == null) {
+            const name = try env.createString("napi-zig:step");
+            var tsfn: c.napi_threadsafe_function = null;
+            try env.check(c.napi_create_threadsafe_function(env.raw, null, null, name, 0, 1, null, null, null, &dispatch, &tsfn));
+            // A pool job keeps the event loop alive while it may post (it
+            // posts before it ends).
+            _ = c.napi_unref_threadsafe_function(env.raw, tsfn);
+            data.step_tsfn = tsfn;
+        }
+        lane.tsfn = data.step_tsfn;
+        lane.serial = data.serial;
+    }
+
+    fn dispatch(raw_env: c.napi_env, _: c.napi_value, _: ?*anyopaque, data: ?*anyopaque) callconv(.c) void {
+        // (A null env: it is going away; nothing is delivered any more.)
+        if (raw_env == null) return;
+        const lane: *Lane = @ptrCast(@alignCast(data.?));
+        lane.vtable.deliver(lane, .{ .raw = raw_env }, true);
+    }
+
+    /// Pool thread: whether to wait for the next step after this one.
+    /// `slot`: the job counts among the waiting ones (it takes a place on
+    /// its first wait and keeps it until it ends).
+    fn shouldLinger(lane: *Lane, slot: *bool) bool {
+        if (lane.skip > 0) {
+            lane.skip -= 1;
+            return false;
+        }
+        if (slot.*) return true;
+        var limit = max_lingering.load(.monotonic);
+        if (limit == 0xff) {
+            const count = std.Thread.getCpuCount() catch 1;
+            limit = @intCast(@min(count -| 1, 2));
+            max_lingering.store(limit, .monotonic);
+        }
+        if (lingering_jobs.fetchAdd(1, .monotonic) >= limit) {
+            _ = lingering_jobs.fetchSub(1, .monotonic);
+            return false;
+        }
+        slot.* = true;
+        return true;
+    }
+
+    /// Pool thread: posts the result of the step just run.
+    fn post(lane: *Lane) bool {
+        // (The env may be tearing down right now, on its own thread.)
+        if (!env_mod.live.enter(lane.serial)) return false;
+        defer env_mod.live.leave(lane.serial);
+        return c.napi_call_threadsafe_function(lane.tsfn, lane, .nonblocking) == .ok;
+    }
+
+    /// Pool thread, state `lingering`: waits for a step. False if none
+    /// came in time (the lane is `idle` again).
+    fn awaitStep(lane: *Lane) bool {
+        const io = std.Io.Threaded.global_single_threaded.io();
+        const deadline = std.Io.Timestamp.now(io, .awake).nanoseconds + linger_ns;
+        var spins: u32 = 0;
+        while (lane.state.load(.acquire) != handed) {
+            std.atomic.spinLoopHint();
+            spins +%= 1;
+            if (spins % 64 != 0 or std.Io.Timestamp.now(io, .awake).nanoseconds < deadline) continue;
+            // In vain: the next steps do not wait (set before the lane is
+            // given back, for the next pool job to see).
+            lane.backoff = if (lane.backoff == 0) 1 else @min(lane.backoff *| 2, max_backoff);
+            lane.skip = lane.backoff;
+            if (lane.state.cmpxchgStrong(lingering, idle, .release, .acquire) == null) return false;
+            break; // (handed over just now)
+        }
+        lane.backoff = 0;
+        lane.skip = 0;
+        lane.state.store(running, .monotonic);
+        return true;
+    }
+
+    /// A pool job: runs steps until none comes in time.
+    const Job = struct {
+        lane: *Lane,
+        work: c.napi_async_work = null,
+        /// The last step's result was not posted: `complete` delivers it.
+        owes: bool = false,
+
+        fn execute(_: c.napi_env, data: ?*anyopaque) callconv(.c) void {
+            const job: *Job = @ptrCast(@alignCast(data.?));
+            const lane = job.lane;
+            var slot = false;
+            defer if (slot) {
+                _ = lingering_jobs.fetchSub(1, .monotonic);
+            };
+            var steps: u32 = 0;
+            while (true) {
+                const more = lane.vtable.run(lane);
+                steps += 1;
+                if (!more or steps == max_steps or !lane.shouldLinger(&slot)) break;
+                lane.state.store(lingering, .release);
+                // (Nobody can hand a step over before this one's result
+                // is in.)
+                if (!lane.post()) break; // (the env is going away)
+                if (!lane.awaitStep()) return;
+            }
+            lane.state.store(idle, .release);
+            job.owes = true;
+        }
+
+        fn complete(raw_env: c.napi_env, status: c.napi_status, data: ?*anyopaque) callconv(.c) void {
+            const job: *Job = @ptrCast(@alignCast(data.?));
+            const env: Env = .{ .raw = raw_env };
+            const lane = job.lane;
+            _ = c.napi_delete_async_work(raw_env, job.work);
+            const owes = job.owes;
+            config.allocator.destroy(job);
+            if (status != .ok) {
+                // Cancelled before it ran (the env is going away).
+                lane.state.store(idle, .monotonic);
+                lane.vtable.deliver(lane, env, false);
+            } else if (owes) {
+                lane.vtable.deliver(lane, env, true);
+            }
+            lane.vtable.release(lane, env);
+        }
+    };
 };

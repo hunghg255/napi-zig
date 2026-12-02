@@ -110,6 +110,21 @@ conservative collector such as Bun's can put off for good: a producer
 thread blocked on a full channel then never learnt that its reader had
 gone.)
 
+### How fast items come <Badge type="tip" text="1.18" />
+
+Each step is a round trip to the thread pool, which costs about 30 us
+when the threads have to wake up for it. From 1.18 the pool thread that
+ran a step waits a little (up to 50 us, spinning) for the next one, so
+a `for await` that asks for the next item at once hands it straight to
+that thread, and the result is back before the JS thread goes to sleep:
+about 260k items per second under Node.js on a 4-core machine instead of
+about 33k (Bun: about 2.5x). The wait is bounded - at most two pool
+threads wait at a time, a thread goes back to the pool after 128 steps,
+and after a wait in vain the next steps do not wait - so a slow consumer
+costs no extra CPU and other work on the pool still gets its turn.
+Nothing changes in what you write; for tiny items, yielding a batch per
+step is still cheaper.
+
 ### Read-ahead
 
 By default each `next()` runs exactly one step. With `read_ahead = n` the

@@ -56,7 +56,7 @@ const live = @import("../core/env.zig").live;
 const io = std.Io.Threaded.global_single_threaded.io();
 
 /// A bounded queue of `T` from any number of senders to one receiver.
-/// (1.15, experimental)
+/// (1.15; stable from 1.18)
 pub fn Channel(comptime T: type) type {
     // Values that point to memory are copied into an arena of their own
     // while they wait.
