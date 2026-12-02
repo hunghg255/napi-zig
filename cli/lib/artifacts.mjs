@@ -1,5 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { loadProject } from './project.mjs'
 import { binaryName, findTarget } from './targets.mjs'
 import {
@@ -13,6 +14,8 @@ import {
   wasmLoaderFiles,
   wasmPackageEntries,
 } from './wasm.mjs'
+
+const templateDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'template')
 
 /** The npm package that carries the binary of one target. */
 export function platformPackageName(pkg, id) {
@@ -134,8 +137,10 @@ export function artifacts(options) {
   }
   const exportsAdded = addMainWasmExports(pkg, targets.map(findTarget).filter((target) => target.wasm))
   if (options.clean) removeMainWasmExports(project, stale)
+  const typed = addBrowserTypes(project)
   writeFileSync(project.packagePath, JSON.stringify(pkg, null, 2) + '\n')
   if (exportsAdded.length) console.log(`napi-zig: package.json now exports ${exportsAdded.join(', ')}`)
+  if (typed) console.log('napi-zig: package.json now gives each condition of "." its declarations (browser.d.mts for the browser entry)')
   const browser = updateBrowserEntry(project)
   if (browser) console.log(`napi-zig: browser.mjs now loads ${browser}`)
 
@@ -216,22 +221,85 @@ export function browserFlavour(targets) {
   return null
 }
 
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+
+/** The line of a generated browser.mjs that names the wasm package it loads. */
+function generatedBrowserLine(pkg) {
+  return new RegExp(`^export \\{ default, load \\} from '${escapeRegExp(pkg.name)}-(wasm32-wasi(?:-threads)?)'$`, 'm')
+}
+
+/** The lines of a generated browser.d.mts that name that wasm package. (1.17) */
+function generatedBrowserTypesLines(pkg) {
+  return new RegExp(`^(export (?:type )?\\{ [^}]+ \\} from )'${escapeRegExp(pkg.name)}-wasm32-wasi(?:-threads)?'$`, 'gm')
+}
+
 /**
  * Points the project's browser.mjs, as `napi-zig new` wrote it (a re-export
- * of one wasm package), at the flavour in "napi.targets". A browser.mjs
- * changed by hand is left alone. Returns the package it now loads, if it
- * changed.
+ * of one wasm package), at the flavour in "napi.targets", and its
+ * declarations, browser.d.mts (1.17), with it. A browser.mjs changed by hand
+ * is left alone. Returns the package it now loads, if it changed.
  */
 export function updateBrowserEntry(project) {
   const path = join(project.dir, 'browser.mjs')
   const flavour = browserFlavour(project.targets)
   if (!flavour || !existsSync(path)) return null
   const text = readFileSync(path, 'utf8')
-  const escaped = project.pkg.name.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
-  const generated = new RegExp(`^export \\{ default, load \\} from '${escaped}-(wasm32-wasi(?:-threads)?)'$`, 'm')
+  const generated = generatedBrowserLine(project.pkg)
   const match = text.match(generated)
   if (!match || match[1] === flavour) return null
   const target = platformPackageName(project.pkg, flavour)
   writeFileSync(path, text.replace(generated, `export { default, load } from '${target}'`))
+  const typesPath = join(project.dir, 'browser.d.mts')
+  if (existsSync(typesPath)) {
+    const types = readFileSync(typesPath, 'utf8')
+    writeFileSync(typesPath, types.replace(generatedBrowserTypesLines(project.pkg), `$1'${target}'`))
+  }
   return target
+}
+
+/** The "." export of package.json as `napi-zig new` wrote it before 1.17. */
+const UNTYPED_MAIN_ENTRY = { types: './index.d.ts', node: './index.js', browser: './browser.mjs', default: './index.js' }
+
+/**
+ * The "." export of package.json as `napi-zig new` writes it (1.17): each
+ * condition with its declarations.
+ */
+export const MAIN_ENTRY = {
+  node: { types: './index.d.ts', default: './index.js' },
+  browser: { types: './browser.d.mts', default: './browser.mjs' },
+  // Read by TypeScript alone: with a bundler's resolution (no "node"
+  // condition), what a bundler for the web loads - the browser entry, whose
+  // declarations also have index.js's exports; for a require() there,
+  // index.js's.
+  types: { import: './browser.d.mts', default: './index.d.ts' },
+  default: './index.js',
+}
+
+/** The declarations of browser.mjs as `napi-zig new` writes them, naming `wasmPackage`. (1.17) */
+export function browserTypes(pkg, wasmPackage) {
+  return readFileSync(join(templateDir, 'browser.d.mts.tmpl'), 'utf8')
+    .replaceAll('{{PACKAGE_NAME}}-wasm32-wasi', wasmPackage)
+    .replaceAll('{{PACKAGE_NAME}}', pkg.name)
+}
+
+/**
+ * A project made before 1.17: where its "." export is still the one `napi-zig
+ * new` wrote (one `types` for every condition - index.d.ts, which lacks the
+ * browser entry's default export and load()) and its browser.mjs still the
+ * generated one, writes browser.d.mts and gives each condition its
+ * declarations (MAIN_ENTRY), listing browser.d.mts in "files". Changes
+ * `project.pkg`; returns whether it did.
+ */
+export function addBrowserTypes(project) {
+  const { pkg } = project
+  const entry = pkg.exports?.['.']
+  if (!entry || JSON.stringify(entry) !== JSON.stringify(UNTYPED_MAIN_ENTRY)) return false
+  const browserPath = join(project.dir, 'browser.mjs')
+  const match = existsSync(browserPath) && readFileSync(browserPath, 'utf8').match(generatedBrowserLine(pkg))
+  if (!match) return false
+  const typesPath = join(project.dir, 'browser.d.mts')
+  if (!existsSync(typesPath)) writeFileSync(typesPath, browserTypes(pkg, platformPackageName(pkg, match[1])))
+  pkg.exports['.'] = structuredClone(MAIN_ENTRY)
+  if (Array.isArray(pkg.files) && !pkg.files.includes('browser.d.mts')) pkg.files.push('browser.d.mts')
+  return true
 }

@@ -97,7 +97,7 @@ function installPackage(name, addonName, target, wasmFile) {
   const project = join(work, 'projects', name)
   mkdirSync(project, { recursive: true })
   const values = { PACKAGE_NAME: name, ADDON_NAME: addonName, TARGETS: JSON.stringify([target]) }
-  for (const file of ['package.json', 'browser.mjs', 'index.js']) {
+  for (const file of ['package.json', 'browser.mjs', 'browser.d.mts', 'index.js']) {
     const text = readFileSync(join(root, 'cli', 'template', `${file}.tmpl`), 'utf8')
     writeFileSync(join(project, file), text.replace(/\{\{([A-Z_]+)\}\}/g, (match, key) => values[key] ?? match))
   }
