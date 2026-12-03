@@ -120,12 +120,12 @@ describe('helpers', () => {
 
   test('testRunners follows the targets', () => {
     // The default targets: the matrix new projects have had since 1.12.
-    assert.deepEqual(testRunners(DEFAULT_TARGETS), { os: ['ubuntu-latest', 'ubuntu-24.04-arm', 'macos-latest', 'windows-latest'], node: [20, 22, 24], arch: 'native', macX64: true })
-    assert.deepEqual(testRunners(['linux-x64-gnu']), { os: ['ubuntu-latest'], node: [20, 22, 24], arch: 'native', macX64: false })
+    assert.deepEqual(testRunners(DEFAULT_TARGETS), { os: ['ubuntu-latest', 'ubuntu-24.04-arm', 'macos-latest', 'windows-latest'], node: [22, 24], arch: 'native', macX64: true })
+    assert.deepEqual(testRunners(['linux-x64-gnu']), { os: ['ubuntu-latest'], node: [22, 24], arch: 'native', macX64: false })
     // wasm runs anywhere: every system, natively where it can.
     assert.deepEqual(testRunners(['linux-arm64-gnu', 'wasm32-wasi']).os, ['ubuntu-latest', 'ubuntu-24.04-arm', 'macos-latest', 'windows-latest'])
-    assert.deepEqual(testRunners(['darwin-universal']), { os: ['macos-latest'], node: [20, 22, 24], arch: 'native', macX64: true })
-    assert.deepEqual(testRunners(['darwin-x64']), { os: ['macos-latest'], node: [22], arch: 'x64', macX64: false })
+    assert.deepEqual(testRunners(['darwin-universal']), { os: ['macos-latest'], node: [22, 24], arch: 'native', macX64: true })
+    assert.deepEqual(testRunners(['darwin-x64']), { os: ['macos-latest'], node: [24], arch: 'x64', macX64: false })
     // Nothing a GitHub runner can run.
     assert.equal(testRunners(['linux-x64-musl', 'freebsd-x64', 'android-arm64']), null)
   })
@@ -197,6 +197,8 @@ describe('napi-zig new: starting points', () => {
     }
     assert.doesNotMatch(workflow, /pnpm|yarn|\bbun|corepack|wasm32-wasi\*\.mjs|frozen/)
     assert.match(output, /npm install\n {2}npm run build\n {2}npm test\n/)
+    // Trusted publishing is set up on npmjs.com, for each package (1.21).
+    assert.match(output, /trusted publishing: each package - plain and plain-<target> for each of the 8 targets - must trust that workflow on npmjs\.com/)
   })
 
   test('--wasm --threads: wasm targets, emnapi, scripts, demo; built, tested, doctor, demo page', { skip: noEmnapi, timeout: 300_000 }, async () => {
@@ -227,7 +229,7 @@ describe('napi-zig new: starting points', () => {
     const workflow = readFileSync(join(project, WORKFLOW), 'utf8')
     assert.match(workflow, /- run: pnpm exec napi-zig build --all\n/)
     assert.match(workflow, /^ {12}\*\.wasm32-wasi\*\.mjs$/m, 'uploads the browser loaders, which test/wasm.test.mjs uses')
-    assert.equal(workflow.match(/- uses: pnpm\/action-setup@v4\n {8}with:\n {10}version: 10\n/g)?.length, 3, 'pnpm in every job')
+    assert.equal(workflow.match(/- uses: pnpm\/action-setup@v6\n {8}with:\n {10}version: 10\n/g)?.length, 3, 'pnpm in every job')
     assert.equal(workflow.match(/- run: pnpm install --no-frozen-lockfile\n/g)?.length, 3, 'the test job installs emnapi too')
     assert.match(workflow, /- run: pnpm test\n/)
     assert.match(workflow, /- run: pnpm exec napi-zig publish --provenance\n/)
@@ -288,11 +290,12 @@ describe('napi-zig new: starting points', () => {
     assert.match(readFileSync(join(project, '.yarnrc.yml'), 'utf8'), /^nodeLinker: node-modules$/m)
     const workflow = readFileSync(join(project, WORKFLOW), 'utf8')
     assert.match(workflow, /YARN_ENABLE_IMMUTABLE_INSTALLS: 'false'/)
-    assert.equal(workflow.match(/- run: corepack enable\n/g)?.length, 3)
+    // Corepack from npm before each corepack enable: Node.js 25 and later do not bundle it.
+    assert.equal(workflow.match(/- run: npm install --global corepack@latest\n {6}- run: corepack enable\n/g)?.length, 3)
     assert.match(workflow, /- run: yarn napi-zig build --all\n/)
     assert.match(workflow, /- run: yarn test\n/)
     // Linux natively; macOS and Windows through the wasm fallback.
-    assert.match(workflow, /os: \[ubuntu-latest, macos-latest, windows-latest\]\n {8}node: \[20, 22, 24\]\n {8}arch: \[native\]\n {4}runs-on:/)
+    assert.match(workflow, /os: \[ubuntu-latest, macos-latest, windows-latest\]\n {8}node: \[22, 24\]\n {8}arch: \[native\]\n {4}runs-on:/)
 
     // Only the wasm build: index.js falls back to it (index.test.js and
     // esm.test.mjs run on it), and test/wasm.test.mjs loads it directly.
@@ -320,6 +323,7 @@ describe('napi-zig new: starting points', () => {
     assert.deepEqual(pkg.napi.targets, ['darwin-x64'])
     assert.match(output, /bun install\n {2}bun run build\n {2}bun run test\n/)
     assert.match(output, /"bun run dev" rebuilds/)
+    assert.doesNotMatch(output, /trusted publishing/, 'no workflow')
 
     const built = napiZig(['build', '--debug'], project)
     assert.equal(built.status, 0, built.output)
@@ -378,13 +382,18 @@ describe('the generated workflow, read as GitHub does', () => {
   test('the default: every test combination on a GitHub-hosted runner, publish only on a v* tag', () => {
     const workflow = workflowOf('wf-default')
     assert.deepEqual(Object.keys(workflow.jobs), ['build', 'test', 'publish'])
+    // The actions' current major versions (1.21).
+    const uses = Object.values(workflow.jobs).flatMap((job) => job.steps.map((step) => step.uses).filter(Boolean))
+    assert.deepEqual([...new Set(uses)].sort(), ['actions/checkout@v7', 'actions/download-artifact@v8', 'actions/setup-node@v7', 'actions/upload-artifact@v7', 'mlugg/setup-zig@v2'])
     assert.deepEqual(workflow.on, { push: { branches: ['main'], tags: ['v*'] }, pull_request: null })
     assert.deepEqual(runs(workflow, 'build'), ['build on ubuntu-latest'])
     const tests = runs(workflow, 'test')
-    // 4 systems x 3 Node.js versions, and darwin-x64 under Rosetta 2.
-    assert.equal(tests.length, 13)
-    assert.ok(tests.includes('test (ubuntu-24.04-arm, node 20) on ubuntu-24.04-arm'), tests.join('\n'))
-    assert.ok(tests.includes('test (macos-latest, node 22, x64) on macos-latest'), tests.join('\n'))
+    // 4 systems x 2 Node.js versions (22 and 24; 1.21: not 20, which is
+    // past its end of life), and darwin-x64 under Rosetta 2.
+    assert.equal(tests.length, 9)
+    assert.ok(tests.includes('test (ubuntu-24.04-arm, node 22) on ubuntu-24.04-arm'), tests.join('\n'))
+    assert.ok(tests.includes('test (macos-latest, node 24, x64) on macos-latest'), tests.join('\n'))
+    assert.ok(!tests.some((run) => /node 20/.test(run)), tests.join('\n'))
     for (const id of Object.keys(workflow.jobs)) {
       for (const run of runs(workflow, id)) assert.ok(RUNNER_LABELS.includes(run.split(' on ').at(-1)), run)
     }
@@ -396,7 +405,15 @@ describe('the generated workflow, read as GitHub does', () => {
     const publish = workflow.jobs.publish
     assert.equal(evaluate(publish.if, { github: { ref: 'refs/tags/v0.1.0' } }), true)
     assert.equal(evaluate(publish.if, { github: { ref: 'refs/heads/main' } }), false)
+    // Trusted publishing (1.21): an OIDC token, and Node.js 24, whose npm
+    // (11.5.1 or later) uses it; no cache in a job that can publish. An
+    // NPM_TOKEN secret still works for packages that do not trust the
+    // workflow (empty without it, so npm sends no token).
     assert.deepEqual(publish.permissions, { contents: 'read', 'id-token': 'write' })
+    const publishNode = publish.steps.find((step) => /^actions\/setup-node@/.test(step.uses))
+    assert.deepEqual(publishNode.with, { 'node-version': 24, 'registry-url': 'https://registry.npmjs.org', 'package-manager-cache': false })
+    assert.deepEqual(publish.steps.at(-1).env, { NODE_AUTH_TOKEN: '${{ secrets.NPM_TOKEN }}' })
+    assert.equal(workflow.jobs.build.steps.find((step) => /^actions\/setup-node@/.test(step.uses)).with['node-version'], 24)
     // npm refuses provenance without "repository": named before artifacts copies it.
     const steps = publish.steps.map((step) => step.run ?? step.uses)
     const named = steps.findIndex((run) => run.includes('npm pkg set repository.type=git "repository.url=git+${{ github.server_url }}/${{ github.repository }}.git"'))
@@ -416,7 +433,7 @@ describe('the generated workflow, read as GitHub does', () => {
           assert.ok(step.uses || step.run, `${name}: ${JSON.stringify(step)}`)
         }
       }
-      if (name === 'wf-mac-x64') assert.deepEqual(runs(workflow, 'test'), ['test (macos-latest, node 22, x64) on macos-latest'])
+      if (name === 'wf-mac-x64') assert.deepEqual(runs(workflow, 'test'), ['test (macos-latest, node 24, x64) on macos-latest'])
     }
   })
 
@@ -439,6 +456,11 @@ describe('the generated workflow, read as GitHub does', () => {
     for (const file of ['a.node', 'b.wasm', 'b.wasm32-wasi.cjs', 'index.d.ts', 'sub/c.node', 'other.txt']) writeFileSync(join(dir, file), '')
     assert.deepEqual(matchArtifactPaths(dir, '*.node\n*.wasm\n*.wasm32-wasi*.cjs\nindex.d.ts\nmissing.mjs\n'), ['a.node', 'b.wasm', 'b.wasm32-wasi.cjs', 'index.d.ts'])
     assert.deepEqual(matchArtifactPaths(dir, 'sub'), ['sub/c.node'])
+    // Hidden files are left out, as upload-artifact does, unless asked for.
+    mkdirSync(join(dir, '.hidden'))
+    for (const file of ['.env.node', '.hidden/d.node', 'sub/.e.node']) writeFileSync(join(dir, file), '')
+    assert.deepEqual(matchArtifactPaths(dir, '*.node\n.hidden\nsub'), ['a.node', 'sub/c.node'])
+    assert.deepEqual(matchArtifactPaths(dir, '*.node\n.hidden\nsub', { includeHidden: true }), ['.env.node', '.hidden/d.node', 'a.node', 'sub/.e.node', 'sub/c.node'])
 
     assert.deepEqual(parseWorkflowYaml("a: 1\nb: [x, 'y z', 2]\nc:\n  - d: |\n      line\n        more\n    e: ~\n# note\nf: \"q\\tq\" # c\n"), {
       a: 1,
