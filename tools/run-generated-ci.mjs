@@ -658,8 +658,9 @@ class Runner {
       this.publishedPackages = 1 + (existsSync(npmDir) ? readdirSync(npmDir).filter((dir) => existsSync(join(npmDir, dir, 'package.json'))).length : 0)
     }
     const globalInstall = /^(\s*npm (?:install|i) (?:--global|-g) )(\S+)\s*$/gm
-    if (globalInstall.test(script)) {
-      for (const [, , spec] of script.matchAll(globalInstall)) this.jobInstalled.push(spec.replace(/(.)@.*$/, '$1'))
+    const installs = [...script.matchAll(globalInstall)]
+    if (installs.length > 0) {
+      for (const [, , spec] of installs) this.jobInstalled.push(spec.replace(/(.)@.*$/, '$1'))
       if (process.env.GITHUB_ACTIONS === 'true') {
         // A GitHub runner, which is thrown away: next to its node, as there.
         console.log('(installed for real: this is a GitHub runner)')
