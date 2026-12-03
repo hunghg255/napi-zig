@@ -36,7 +36,7 @@
 //     a token: each package `napi-zig publish` publishes must have asked
 //     for an ID token for registry.npmjs.org (an npm older than 11.5.1
 //     asks for none);
-//   - `npm install --global <package>` installs into a directory of the
+//   - `npm install --global [--force] <package>` installs into a directory of the
 //     job's (on a GitHub runner, as it is), and `corepack enable` its shims
 //     into another, both first in PATH for the job's next steps, not next
 //     to this machine's node.
@@ -657,7 +657,7 @@ class Runner {
       const npmDir = join(workspace, 'npm')
       this.publishedPackages = 1 + (existsSync(npmDir) ? readdirSync(npmDir).filter((dir) => existsSync(join(npmDir, dir, 'package.json'))).length : 0)
     }
-    const globalInstall = /^(\s*npm (?:install|i) (?:--global|-g) )(\S+)\s*$/gm
+    const globalInstall = /^(\s*npm (?:install|i) (?:--global|-g) (?:--force )?)(\S+)\s*$/gm
     const installs = [...script.matchAll(globalInstall)]
     if (installs.length > 0) {
       for (const [, , spec] of installs) this.jobInstalled.push(spec.replace(/(.)@.*$/, '$1'))

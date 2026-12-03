@@ -76,8 +76,10 @@ what the version number covers.
 - **Yarn in the generated workflow no longer relies on the Corepack
   bundled with Node.js**, which Node.js 25 and later no longer bundle.
   Each job that uses Yarn installs it first (`npm install --global
-  corepack@latest`, then `corepack enable`), on Node.js 22 and 24 as well,
-  where this also replaces the bundled Corepack with the current one.
+  --force corepack@latest`, then `corepack enable`), on Node.js 22 and 24
+  as well, where this also replaces the bundled Corepack with the current
+  one. `--force` replaces the `yarn` command a runner may already have
+  installed globally (the Windows runners do).
 - 1.20's entry below said npm "no longer issues automation tokens". More
   precisely: npm's classic tokens, automation tokens among them, can no
   longer be created and were revoked in late 2025; granular access

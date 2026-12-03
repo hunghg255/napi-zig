@@ -291,7 +291,7 @@ describe('napi-zig new: starting points', () => {
     const workflow = readFileSync(join(project, WORKFLOW), 'utf8')
     assert.match(workflow, /YARN_ENABLE_IMMUTABLE_INSTALLS: 'false'/)
     // Corepack from npm before each corepack enable: Node.js 25 and later do not bundle it.
-    assert.equal(workflow.match(/- run: npm install --global corepack@latest\n {6}- run: corepack enable\n/g)?.length, 3)
+    assert.equal(workflow.match(/- run: npm install --global --force corepack@latest\n {6}- run: corepack enable\n/g)?.length, 3)
     assert.match(workflow, /- run: yarn napi-zig build --all\n/)
     assert.match(workflow, /- run: yarn test\n/)
     // Linux natively; macOS and Windows through the wasm fallback.

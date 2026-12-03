@@ -64,8 +64,9 @@ jobs:
 {{/PNPM}}
 {{#YARN}}
       # Corepack runs the Yarn that package.json's "packageManager" names (or
-      # Yarn 1). Node.js 25 and later no longer bundle it: it comes from npm.
-      - run: npm install --global corepack@latest
+      # Yarn 1). Node.js 25 and later no longer bundle it: it comes from npm
+      # (--force: replaces the yarn command some runners have installed).
+      - run: npm install --global --force corepack@latest
       - run: corepack enable
 {{/YARN}}
 {{#BUN}}
@@ -125,7 +126,7 @@ jobs:
           version: 10
 {{/PNPM}}
 {{#YARN}}
-      - run: npm install --global corepack@latest
+      - run: npm install --global --force corepack@latest
       - run: corepack enable
 {{/YARN}}
 {{#BUN}}
@@ -165,7 +166,7 @@ jobs:
           version: 10
 {{/PNPM}}
 {{#YARN}}
-      - run: npm install --global corepack@latest
+      - run: npm install --global --force corepack@latest
       - run: corepack enable
 {{/YARN}}
 {{#BUN}}

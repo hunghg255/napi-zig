@@ -346,7 +346,7 @@ stand in, and no test job when no runner can. A project made with
 runs everywhere; one made with `--package-manager` sets up and uses pnpm,
 Yarn or Bun in every job (`napi-zig publish` still runs `npm publish`).
 From 1.21 Yarn comes through Corepack installed from npm in each job
-(`npm install --global corepack@latest`), as Node.js 25 and later no
+(`npm install --global --force corepack@latest`), as Node.js 25 and later no
 longer bundle Corepack, and the workflow uses the current major versions
 of the actions (`actions/checkout@v7`, `actions/setup-node@v7`,
 `actions/upload-artifact@v7`, `actions/download-artifact@v8`,
