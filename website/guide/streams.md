@@ -119,13 +119,13 @@ a `for await` that asks for the next item at once hands it straight to
 that thread, and the result is back before the JS thread goes to sleep:
 about 260k items per second under Node.js on a 4-core machine instead of
 about 33k (Bun: about 2.5x). The wait is bounded - at most three pool
-threads wait at a time (two before 1.21), a thread goes back to the pool after 128 steps,
+threads wait at a time (two before 1.21, and two under Bun from 1.22), a thread goes back to the pool after 128 steps,
 and after a wait in vain the next steps do not wait - so a slow consumer
 costs no extra CPU and other work on the pool still gets its turn.
 Nothing changes in what you write; for tiny items, yielding a batch per
 step is still cheaper.
 From 1.20 the items do not keep the event loop from its other work:
-after about 75 us of results without a turn (100 us before 1.21), the next ones wait for one
+after about 75 us of results without a turn (100 us before 1.21 and under Bun), the next ones wait for one
 (see *How fast chunks move* below).
 
 ### Read-ahead
@@ -362,7 +362,7 @@ hands each step straight to that thread. A transform, which takes up to
 three steps per chunk, gains the most. Under Node.js on a 4-core machine,
 a write loop went from about 18k to 185k chunks per second and a transform
 through `pipeThrough` from about 7k to 66k (Bun: about 9x and 10x). The same bounds
-apply (at most three waiting pool threads, back-off after a wait in vain,
+apply (at most three waiting pool threads or two under Bun, back-off after a wait in vain,
 never after an error, a `.pending` step or the end), and nothing changes
 in what you write.
 
@@ -376,6 +376,11 @@ through the turn and a third one may wait: under Node.js several streams
 at once run about as fast as in 1.19 or faster, with more turns than in
 1.20 (bench/README.md), at the price of one more pool thread taken while
 three or more streams are busy.
+Under Bun, whose pool runs the file system calls too and whose event loop
+turns more often, that cost four transforms a quarter of an `fs.stat`
+loop's calls next to them, so from 1.22 the lanes keep 1.20's settings
+there (two waiting threads, 100 us, no sleeping through the turn): about
+1.20's items and turns.
 
 ## Reading a JS `ReadableStream` from Zig
 

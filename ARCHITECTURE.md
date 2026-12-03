@@ -687,6 +687,35 @@ pub fn declarations(gpa, comptime Root: type, source: ?*const SourceInfo) ![]u8
     workload that needs the pool's full parallelism next to three or more
     busy streams should raise `UV_THREADPOOL_SIZE`.
 
+    Under Bun the lanes keep 1.20's settings (1.22): at most two waiting
+    threads, a held lane's thread goes back to the pool after its 50 us
+    instead of parking, and `burst_ns` is 100 us. The addon's registration
+    notes the host (a `Bun` global, as for the receiver checks) in
+    `Lane.under_bun`, which `shouldLinger`, `dispatch` and `awaitStep`
+    read. Measured on a 4-CPU VM: with 1.21's settings four transforms
+    left an `fs.stat` loop about 12.5k calls/s against 1.20's 16k, and its
+    calls took 80 us instead of 60, while a `setImmediate` loop next to
+    them counted as many turns as with two waiting threads. So under Bun,
+    whose `fs.stat` loop gets about twice the calls it gets under Node.js
+    next to the same streams, a call's latency rather than the number of
+    turns bounds the calls: Bun's pool has one thread per CPU and runs `fs.stat` too, and with
+    three threads waiting on four CPUs the call waits for a thread and a
+    CPU (with `UV_THREADPOOL_SIZE=5`, which Bun honours, most of the gap
+    closed; yielding more often - every 4 or 16 spins, or with two
+    threads waiting - did not help, nor did a third thread that gives its
+    pool thread back or sleeps when held). Two waiting threads brought the
+    calls back; parking held threads on top cost several `for await`
+    loops 10-15% of their items under Bun (a futex wake took about 60 us
+    on that VM, and Bun's turns are short), and the 75 us burst traded
+    items for turns at a worse rate than under Node.js. Shorter bursts
+    with three threads (40 us) also brought the calls back, at about
+    the same cost in items as two threads. On a 3-CPU machine two waiting
+    threads did not cost `fs.stat` next to four transforms under Bun, so
+    the limit is a fixed two rather than a function of the CPUs (one
+    waiting thread halved four streams' items there); with more CPUs Bun
+    has more pool threads, so this may give up items it need not, which
+    we have not measured. Node.js keeps 1.21's settings.
+
 ## Lifetimes
 
 | Thing | Lives until |

@@ -396,6 +396,76 @@ noise line under each table). Under Node.js:
   wait (5-15% off single loops next to `fs.stat`), and a fourth thread
   that sleeps rather than spins (`fs.stat` next to four streams fell to
   2k calls/s with every pool thread taken).
+
+  1.22 keeps 1.20's settings under Bun (two waiting threads, held
+  threads go back to the pool instead of sleeping, 100 us;
+  ARCHITECTURE.md item 35) and 1.21's under Node.js. Under Bun the
+  `fs.stat` loop next to four transforms got fewer calls with 1.21 not
+  for want of turns (a `setImmediate` loop counted as many with two
+  waiting threads as with three) but because each call took longer,
+  80 us instead of 60: Bun's pool has one thread per CPU and runs
+  `fs.stat` too. 1.20, 1.21 and the 1.22 build, 21 rounds each, two runs
+  with the builds loaded in opposite orders (second in parentheses),
+  items/s / `fs.stat` calls/s, Bun 1.4.5:
+
+  | case | 1.20 | 1.21 | 1.22 |
+  | --- | --- | --- | --- |
+  | `rangeStream` x1 | 86.7k / 31.5k (83.9k / 31.3k) | 85.8k / 31.1k (81.4k / 30.5k) | 84.8k / 31.5k (85.5k / 32.1k) |
+  | `rangeStream` x4 | 173.8k / 9.1k (157.0k / 8.6k) | 158.5k / 8.8k (166.8k / 8.5k) | 170.5k / 10.1k (157.4k / 9.2k) |
+  | `range` x4 | 373.7k / 17.1k (345.6k / 16.9k) | 259.2k / 16.2k (280.4k / 16.8k) | 299.4k / 15.7k (293.0k / 16.5k) |
+  | `RangeGen` x4 | 236.9k / 20.6k (238.7k / 19.9k) | 232.7k / 19.9k (234.9k / 19.7k) | 213.1k / 24.2k (222.5k / 21.3k) |
+  | `tally` x4 | 231.1k / 11.8k (232.8k / 11.3k) | 237.7k / 11.1k (218.7k / 11.9k) | 216.0k / 12.8k (219.4k / 12.6k) |
+  | `doubler` x4 | 50.0k / 16.2k (58.9k / 15.0k) | 59.1k / 12.3k (59.8k / 12.6k) | 59.0k / 14.4k (49.9k / 17.8k) |
+  | `echo` x1 | 80.8k / 15.5k (76.4k / 14.9k) | 72.7k / 16.4k (73.3k / 16.4k) | 76.4k / 15.0k (72.9k / 15.5k) |
+  | `echo` x2 | 66.3k / 16.4k (65.1k / 15.6k) | 74.1k / 15.3k (70.9k / 14.8k) | 68.7k / 16.0k (64.4k / 16.0k) |
+
+  Four transforms get 1.20's `fs.stat` calls back (about 16k against
+  12.5k) for 1.20's items (about 55k against 59k with 1.21); the other
+  multi-lane cases get 5-15% more calls for up to about 8% fewer items
+  than 1.21 (`RangeGen`, `echo` x2), `range` x4 more items for as many
+  calls; single loops
+  are unchanged. Bun 1.4.4, `doubler` x4: 59.4k / 14.4k, 69.9k / 11.8k,
+  51.8k / 16.6k. `range` x4 under Bun stays behind 1.20 in every run
+  (1.20 ran about 340k), also with a build of 1.21's code set to 1.20's
+  settings in a separate run (in which 1.20 ran 317k and that build
+  299k), which we have not explained; the noise between rounds is
+  10-15%. Under Node.js 22 the 1.22 build runs 1.21's code (same
+  rounds, 1.20 / 1.21 / 1.22):
+
+  | case | 1.20 | 1.21 | 1.22 |
+  | --- | --- | --- | --- |
+  | `rangeStream` x1 | 110.4k / 8.0k (104.7k / 7.6k) | 118.2k / 9.6k (108.6k / 9.5k) | 127.6k / 9.9k (106.1k / 9.1k) |
+  | `rangeStream` x4 | 107.6k / 3.9k (104.5k / 4.0k) | 129.2k / 5.8k (118.4k / 5.5k) | 134.4k / 5.8k (107.9k / 5.4k) |
+  | `range` x4 | 189.2k / 10.7k (156.8k / 10.7k) | 276.8k / 13.4k (265.0k / 12.1k) | 319.3k / 13.0k (271.2k / 12.1k) |
+  | `RangeGen` x4 | 255.8k / 11.2k (204.2k / 10.8k) | 321.3k / 15.4k (340.9k / 14.5k) | 319.1k / 13.3k (334.3k / 14.2k) |
+  | `tally` x4 | 84.9k / 5.5k (81.5k / 5.8k) | 119.1k / 6.9k (135.4k / 7.1k) | 138.8k / 7.1k (124.1k / 6.8k) |
+  | `doubler` x4 | 39.6k / 6.1k (35.0k / 6.2k) | 53.7k / 8.3k (52.0k / 7.6k) | 60.9k / 8.2k (51.8k / 7.7k) |
+  | `echo` x1 | 51.4k / 7.4k (48.4k / 8.1k) | 50.6k / 9.1k (49.6k / 8.4k) | 54.9k / 8.7k (49.5k / 8.2k) |
+  | `echo` x2 | 36.4k / 7.6k (29.0k / 6.6k) | 44.7k / 8.9k (47.0k / 8.8k) | 47.2k / 8.9k (43.3k / 8.6k) |
+
+  A single `ReadableStream` next to `fs.stat` under Node.js (x1) is
+  bound by the JS thread: it was busy 93-94% of the time with every
+  build and burst length tried (87% for the stream alone; its CPU time
+  from `/proc`), and items + about 4.8 x `fs.stat` calls came to about
+  150k/s for 1.19, 1.21 and 1.21 with a 100 us burst alike. Each call
+  gained costs the stream about five items, so no setting gives both
+  1.19's items and 1.21's calls there.
+
+  What did not pay under Bun (same kind of runs, the 1.21 code with its
+  settings changed at load time): yielding more often (every 4 or 16
+  spins, or with two threads waiting) and a third thread that gives its
+  pool thread back, or sleeps, while its lane is held (no more `fs.stat`
+  calls; the sleeping third thread 10-15% fewer items); a third thread
+  that sleeps rather than spins at all (two thirds fewer items: waking a
+  thread took about 60 us on this VM); spinning up to 300 us through the
+  turn instead of parking (no consistent gain in items, no more calls
+  next to four transforms); 40 us bursts with three threads (the calls
+  back, at about the same 5-15% of items as two
+  threads); one waiting thread on three CPUs (half the items of four
+  streams), which is why the limit is two rather than the CPUs less
+  two. On 2 and 3 CPUs (`taskset`) the waiting threads matter most:
+  with none, a single `for await` loop ran at under a quarter of its
+  speed.
 - **Generator classes** (napi-zig only). A sync generator class
   (`for (new CountGen(1000))`) and `napi.Iterator` (`countTo`) are a tie,
   about 4M items/s under Node.js 22. Until 1.17 `napi.Iterator` was about
