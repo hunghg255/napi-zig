@@ -110,7 +110,10 @@ export function publishPlan(project) {
  * `--provenance`: the npm registry rejects a provenance statement (E422,
  * after the upload) for a package whose package.json has no "repository"
  * matching the GitHub repository it is published from. Every package must
- * name one before anything is published. (1.20)
+ * name one before anything is published. (1.20) Trusted publishing (1.21)
+ * asks the same of each package, and makes a provenance statement without
+ * `--provenance` (from a public repository); the generated workflow still
+ * passes it, so this check runs there, and covers a token too.
  */
 function checkProvenance(project, dirs) {
   const missing = dirs
@@ -126,6 +129,41 @@ function checkProvenance(project, dirs) {
       (main ? `Add "repository": "github:${repository}" to package.json, then run ` : 'Run ') +
       `"napi-zig artifacts" to copy it into npm/.`,
   )
+}
+
+/**
+ * Trusted publishing (1.21): where a job can have an OIDC token - GitHub
+ * Actions with `id-token: write`, or `NPM_ID_TOKEN` set - npm 11.5.1 and
+ * later exchange it, package by package, for a token to publish that
+ * package with, if the package trusts the workflow on npmjs.com; that
+ * token is used instead of a configured one (`NODE_AUTH_TOKEN`), which
+ * remains for the packages that do not. Returns what `publish` says about
+ * it (`warning`: an npm too old for it), or null where there is no OIDC
+ * token. `npmVersion()` is only called when there is one.
+ */
+export function trustedPublishing(env, npmVersion) {
+  const github = env.GITHUB_ACTIONS === 'true' && Boolean(env.ACTIONS_ID_TOKEN_REQUEST_URL)
+  if (!github && !env.NPM_ID_TOKEN) return null
+  const version = npmVersion()
+  const [major, minor, patch] = String(version).split('.').map((part) => parseInt(part, 10))
+  const token = env.NODE_AUTH_TOKEN
+    ? 'the token in NODE_AUTH_TOKEN'
+    : `npm's configured token, if any (NODE_AUTH_TOKEN is ${env.NODE_AUTH_TOKEN === undefined ? 'not set' : 'empty'})`
+  if (!(major > 11 || (major === 11 && (minor > 5 || (minor === 5 && patch >= 1))))) {
+    return {
+      warning:
+        `npm ${version} cannot use trusted publishing (OIDC), which needs npm 11.5.1 or later ` +
+        `(Node.js 24's npm, or "npm install --global npm@11"): every package is published with ${token}`,
+    }
+  }
+  return { note: `npm ${version}: trusted publishing (OIDC) for each package that trusts this workflow on npmjs.com, ${token} for any other` }
+}
+
+/** The version of the npm `publish` runs. */
+function npmVersion() {
+  const [command, argv, spawnOptions] = npmCommand(['--version'])
+  const result = spawnSync(command, argv, { ...spawnOptions, encoding: 'utf8' })
+  return result.status === 0 ? result.stdout.trim() : 'unknown'
 }
 
 /**
@@ -171,6 +209,10 @@ export function publish(options) {
   const project = loadProject(resolve(options.cwd ?? '.'))
   const dirs = publishPlan(project)
   if (options.provenance) checkProvenance(project, dirs)
+
+  const oidc = trustedPublishing(process.env, npmVersion)
+  if (oidc?.warning) console.warn(`napi-zig: warning: ${oidc.warning}`)
+  if (oidc?.note) console.log(`napi-zig: ${oidc.note}`)
 
   const args = ['publish', '--access', options.access ?? 'public']
   if (options.tag) args.push('--tag', options.tag)

@@ -13,8 +13,15 @@
 # one through the loader browsers use), with emnapi from devDependencies.
 {{/WASM}}
 #
-# Publishing needs an npm access token that can publish the packages (a
-# granular access token) in the NPM_TOKEN repository secret.
+# Publishing uses npm trusted publishing (OIDC): no token. On npmjs.com,
+# each package - the main one and every npm/<target> one - must trust this
+# repository's ci.yml, with "npm publish" among its allowed actions (from
+# npm 11.15: npm trust github <package> --repo <owner>/<repo> --file ci.yml
+# --allow-publish). A package must exist on npm before it can trust a
+# workflow, so each package's first version is published another way:
+# from your machine (napi-zig publish), or with an npm token in the
+# NPM_TOKEN repository secret, which this job uses for any package that
+# does not trust it. Where a package trusts it, trusted publishing wins.
 {{^NPM}}
 #
 # Dependencies are installed without a frozen lockfile, so that the first
@@ -43,19 +50,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: mlugg/setup-zig@v2
         with:
           version: ${{ env.ZIG_VERSION }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
 {{#PNPM}}
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 10
 {{/PNPM}}
 {{#YARN}}
+      # Corepack runs the Yarn that package.json's "packageManager" names (or
+      # Yarn 1). Node.js 25 and later no longer bundle it: it comes from npm.
+      - run: npm install --global corepack@latest
       - run: corepack enable
 {{/YARN}}
 {{#BUN}}
@@ -63,7 +73,7 @@ jobs:
 {{/BUN}}
       - run: {{CI_INSTALL}}
       - run: {{EXEC}} napi-zig build --all
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: binaries
           # (*.wasm, their loaders and declarations: the wasm32-wasi
@@ -96,13 +106,13 @@ jobs:
           # darwin-x64: an x64 Node.js under Rosetta 2 on Apple silicon.
           # (A value of its own for arch, so that this is one more job.)
           - os: macos-latest
-            node: 22
+            node: 24
             arch: x64
 {{/MAC_X64}}
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
           # (Empty: the runner's own architecture.)
@@ -110,11 +120,12 @@ jobs:
       - run: node -p "process.platform + '-' + process.arch"
 {{#TEST_INSTALL}}
 {{#PNPM}}
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 10
 {{/PNPM}}
 {{#YARN}}
+      - run: npm install --global corepack@latest
       - run: corepack enable
 {{/YARN}}
 {{#BUN}}
@@ -125,7 +136,7 @@ jobs:
 {{/WASM}}
       - run: {{CI_INSTALL}}
 {{/TEST_INSTALL}}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: binaries
       - run: {{TEST}}
@@ -140,35 +151,45 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      # Node.js 24: its npm (11.5.1 or later) publishes with trusted
+      # publishing. No cache in a job that can publish.
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
+          package-manager-cache: false
 {{#PNPM}}
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 10
 {{/PNPM}}
 {{#YARN}}
+      - run: npm install --global corepack@latest
       - run: corepack enable
 {{/YARN}}
 {{#BUN}}
       - uses: oven-sh/setup-bun@v2
 {{/BUN}}
       - run: {{CI_INSTALL}}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: binaries
-      # npm only accepts the provenance statement of a package whose
-      # "repository" is this repository: without one in package.json, it
-      # names this one (artifacts copies it into the platform packages).
+      # npm only accepts trusted publishing and the provenance statement
+      # for a package whose "repository" is this repository: without one in
+      # package.json, it names this one (artifacts copies it into the
+      # platform packages).
       - name: Name the repository in package.json
         run: |
           if [ "$(npm pkg get repository)" = "{}" ]; then
             npm pkg set repository.type=git "repository.url=git+${{ github.server_url }}/${{ github.repository }}.git"
           fi
       - run: {{EXEC}} napi-zig artifacts
+      # (Trusted publishing makes the provenance statement anyway; with a
+      # token, --provenance asks for it. A private repository gets none:
+      # remove --provenance there.)
       - run: {{EXEC}} napi-zig publish --provenance
         env:
+          # Empty without the secret: npm then sends no token (until trusted
+          # publishing gives it one).
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
