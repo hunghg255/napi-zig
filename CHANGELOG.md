@@ -16,6 +16,33 @@ what the version number covers.
   `watch(options)` stays experimental with the programmatic API. The status
   line no longer says "experimental".
 
+- **Under Bun, async iterators and streams give other I/O its turns
+  again as 1.20 did.** 1.21's settings cost an `fs.stat` loop next to
+  four busy transforms about a quarter of its calls under Bun 1.4.5
+  (12.5k/s against 1.20's 16k on a 4-core VM). Measured, the loop got as
+  many turns of the event loop as before, but each call took longer
+  (80 us instead of 60): Bun's thread pool has one thread per CPU and
+  runs the file system calls too, and with three threads waiting for
+  steps on four CPUs a call had to wait for a thread. So under Bun the
+  lanes keep 1.20's settings: at most two pool threads wait at a time, a
+  thread whose result waits for a turn goes back to the pool rather than
+  sleeping (waking it cost more than the short turns Bun takes), and
+  results come for 100 us before a turn. napi-zig tells Bun apart as it
+  already did for its receiver checks (a `Bun` global). Alternating the
+  1.20, 1.21 and new builds in one process (bench/fairness.mjs, medians
+  of 21 rounds, two runs; bench/README.md), four transforms get about
+  16k calls/s again for about 1.20's items (55k/s against 59k with
+  1.21); four `ReadableStream`s, write loops or generator classes and two
+  concurrent duplexes get 5-15% more calls for up to about 8% fewer
+  items than with 1.21, four `napi.AsyncIterator` loops about a tenth
+  more items for as many calls; single loops are unchanged.
+  The price under Bun is the speed 1.21 gave four transforms by taking
+  the calls. Shorter bursts with three waiting threads got the calls
+  back as well, at about the same cost in items. On machines with more
+  CPUs, where Bun's pool has more threads, a third waiting thread may
+  not have cost anything; we have not measured that. Node.js and Deno
+  keep 1.21's settings and speed. Natively only, as before.
+
 ## [1.21.0]
 
 ### Changed
