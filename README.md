@@ -106,7 +106,7 @@ xem [docs/API.md](docs/API.md#supported-versions)).
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon
 cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.20.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.21.0
 npm install
 npm run build        # -> my-addon.<platform>.node + index.d.ts
 npm test
@@ -122,7 +122,7 @@ nghiệm; xem [cli/README.md](cli/README.md#starting-points)).
 ### Tự cấu hình
 
 ```sh
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.20.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.21.0
 ```
 
 `build.zig`:
@@ -1205,6 +1205,14 @@ và bản trình duyệt của gói wasm. Lịch sử thay đổi:
 
 ## Lộ trình
 
+1.21: nhiều stream nhanh chạy cùng lúc giữ được tốc độ trong khi vẫn nhường
+lượt cho event loop - thread pool có kết quả đang chờ lượt giữ bước của nó
+thay vì trả về pool (Node.js: `rangeStream` x4 133k item/s so với 112k ở 1.20,
+`fs.stat` bên cạnh 5,9k so với 4,0k); các export `./load`, `./wasm`, `./worker`
+của gói wasm lên mức ổn định; workflow `napi-zig new` sinh ra publish bằng npm
+trusted publishing (OIDC), test trên Node.js 22 và 24, dùng các action bản mới
+nhất và cài Corepack từ npm (Node.js 25+ không còn đi kèm).
+
 1.20: async iterator và stream nhanh nhường lượt cho event loop - `fs.stat`
 chạy cạnh chúng được nhiều lượt hơn 1.19 (khoảng 1,2-2,3 lần), vòng lặp đơn
 giữ nguyên tốc độ (`bench/fairness.mjs`); `napi-zig build --watch` không còn bỏ
@@ -1469,7 +1477,7 @@ Quick start:
 
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon && cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.20.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.21.0
 npm install && npm run build && npm test
 ```
 
@@ -1573,7 +1581,17 @@ are copies (written back when the call returns), Node-API errors name only
 the status, and each load is a separate instance (see
 [docs/API.md](docs/API.md#webassembly)).
 
-**Roadmap.** Done in 1.20: fast async iterators and streams leave the
+**Roadmap.** Done in 1.21: several fast streams at once keep their
+speed while the event loop gets its turns - a pool thread whose result
+waits for a turn keeps its lane instead of going back to the pool (Node.js:
+`rangeStream` x4 133k items/s against 112k in 1.20, with 5.9k `fs.stat`
+calls/s next to it against 4.0k); a wasm package's `./load`, `./wasm` and
+`./worker` exports are stable; the workflow `napi-zig new` generates
+publishes with npm trusted publishing (OIDC), tests on Node.js 22 and 24,
+uses the actions' current majors and installs Corepack from npm (Node.js
+25 and later no longer bundle it).
+
+Done in 1.20: fast async iterators and streams leave the
 event loop its turns - an `fs.stat` loop next to them gets about 1.2-2.3x
 the turns it got in 1.19, while single loops keep their speed
 (`bench/fairness.mjs`); `napi-zig build --watch` no longer misses changes

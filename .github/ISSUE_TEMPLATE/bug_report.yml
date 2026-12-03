@@ -30,7 +30,7 @@ body:
     attributes:
       label: Versions
       description: napi-zig, Zig (`zig version`), Node.js (`node -v`)
-      placeholder: napi-zig 1.20.0, zig 0.17.1, node v22.11.0
+      placeholder: napi-zig 1.21.0, zig 0.17.1, node v22.11.0
     validations:
       required: true
   - type: dropdown
