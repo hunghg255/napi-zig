@@ -646,6 +646,47 @@ pub fn declarations(gpa, comptime Root: type, source: ?*const SourceInfo) ![]u8
     may still run a dispatch while it tears the env down (Bun 1.4.5 crashed
     now and then in env_lifetime.test.mjs without that).
 
+    1.21 cuts what those turns cost several lanes at once. Measured (step
+    counters and a trace of the JS thread, `bench/fairness.mjs`), the cost
+    was not the turns' own work but where the steps went: a pool thread
+    whose result waited for the turn spun its 50 us, gave up (a turn with
+    an `fs.stat` callback and other lanes' completions took about 100 us
+    with four lanes) and went back to the pool, so the lane's next step was
+    queued; and with two waiting threads for four lanes the other two took
+    every step through the pool, whose completions each turn now ran - a
+    queued step costs the JS thread several times as much as a handed-over
+    one (the work object, its queueing, its completion). Three changes:
+    a pool thread whose result waits for a turn spins as before and then
+    sleeps on the lane's state (`parked`, a futex on the now 32-bit state)
+    for up to `park_ns` (1 ms); `start` hands a parked lane its step with
+    the same compare-and-swap (`parked` -> `handed`) plus a wake, so the
+    lane keeps its thread through the turn. Up to three pool threads wait
+    (one fewer than the CPUs below four), and while three do they yield
+    their CPU between checks (`sched_yield` every 64 spins): without the
+    yield, three spinning threads on four CPUs took the time the `fs.stat`
+    pool thread and the engine's threads needed (`fs.stat` next to four
+    streams fell from 3.8k to 2.3k calls/s under Node.js and to half under
+    Bun), and yielding with only two waiting cost single loops 5-15%
+    next to `fs.stat`, so it is reserved for the third. And `burst_ns` is 75 us (100 in 1.20):
+    the third thread makes the lanes faster, which under Bun took turns
+    away (at 100 us every multi-lane case there got fewer `fs.stat` calls
+    than with 1.20; at 75 us four transforms still do, below 1.19's rate,
+    for a quarter more items: bench/README.md). What did not pay: a thread that sleeps at once instead of
+    spinning first (every forced turn of a single lane then waits for a
+    wake-up: a fifth fewer items), posting the marker with the first result
+    of a run rather than after half the burst (more turns noticed under
+    Node.js, but a tenth fewer items for a single stream under Bun, where
+    each post is a task), spinning 250 us through the turn (1.20's
+    measurement), and a sleeping (not spinning) fourth waiting thread
+    (with every pool thread taken, `fs.stat` stalled). The price is
+    pool capacity: with three lanes busy, other pool work (file system
+    calls, `Async` tasks) has one of libuv's four threads to itself instead
+    of two, plus each waiting thread when it misses, parks in vain or
+    reaches 128 steps; four concurrent `fs.stat` loops next to the streams
+    still got more calls through than with 1.20 (bench/README.md), but a
+    workload that needs the pool's full parallelism next to three or more
+    busy streams should raise `UV_THREADPOOL_SIZE`.
+
 ## Lifetimes
 
 | Thing | Lives until |
