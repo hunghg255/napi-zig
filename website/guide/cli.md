@@ -291,15 +291,49 @@ good default:
 1. **build**: one `ubuntu-latest` job runs `npx napi-zig build --all` and
    uploads every binary and `index.d.ts`;
 2. **test**: the binaries are tested on Linux (x64 and arm64), macOS and
-   Windows, with Node.js 20, 22 and 24; the `darwin-x64` binary (built,
+   Windows, with Node.js 22 and 24 (from 1.21; 20 reached its end of life
+   in April 2026); the `darwin-x64` binary (built,
    like every other, on the Linux runner) runs under an x64 Node.js on an
    Apple silicon runner, through Rosetta 2 - GitHub is retiring its Intel
    macOS runners;
 3. **publish** (on a `v*` tag): `napi-zig artifacts` and
-   `napi-zig publish --provenance`, with an npm token in the `NPM_TOKEN`
-   secret. npm only accepts the provenance of a package whose
-   `"repository"` is the repository it is published from: from 1.20 the
-   job names its own repository in package.json when that has none.
+   `napi-zig publish --provenance`, with npm trusted publishing (1.21; see
+   below). npm only accepts trusted publishing and the provenance of a
+   package whose `"repository"` is the repository it is published from:
+   from 1.20 the job names its own repository in package.json when that
+   has none.
+
+From 1.21 the publish job needs no token. It runs on Node.js 24, whose npm
+(11.5.1 or later) exchanges the job's OIDC token (`id-token: write`) for a
+short-lived publish token, separately for each package `napi-zig publish`
+publishes - the platform packages and the main one. For that, each of
+them must trust the workflow on npmjs.com: in the package's settings,
+Trusted Publisher, GitHub Actions, with your user or organization, the
+repository, the workflow filename `ci.yml`, and "npm publish" among the
+allowed actions; or, with npm 11.15 or later:
+
+```sh
+for pkg in my-addon my-addon-linux-x64-gnu my-addon-darwin-arm64 ...; do
+  npm trust github "$pkg" --repo <owner>/<repo> --file ci.yml --allow-publish --yes
+done
+```
+
+A package must exist on npm before it can trust a workflow, so the first
+version of each one - and of each platform package a new target adds
+later - is published another way: best `npx napi-zig publish` from your
+machine (signed in to npm, with two-factor authentication), or from CI
+with a granular access token that can publish in the `NPM_TOKEN` secret
+(such a token must be set to bypass two-factor authentication, which npm
+restricts for direct publishing). The job keeps passing that secret as
+`NODE_AUTH_TOKEN`; npm uses trusted
+publishing for every package that trusts the workflow and the token for
+any other, so the two can be mixed while you migrate, and the secret can be
+deleted once every package trusts the workflow. (npm drops a trusted
+publisher that has not published within 2 days of being added: add them
+shortly before the tag.) With trusted publishing,
+npm makes the provenance statement even without `--provenance`, from a
+public repository; npm makes none for a private repository, where
+`--provenance` fails - remove it there.
 
 From 1.20 this repository's CI runs the generated workflow for real -
 the default and each `new` option, on every OS it tests on - so what it
@@ -311,4 +345,10 @@ stand in, and no test job when no runner can. A project made with
 `--wasm` also installs emnapi in the test job, so `test/wasm.test.mjs`
 runs everywhere; one made with `--package-manager` sets up and uses pnpm,
 Yarn or Bun in every job (`napi-zig publish` still runs `npm publish`).
+From 1.21 Yarn comes through Corepack installed from npm in each job
+(`npm install --global --force corepack@latest`), as Node.js 25 and later no
+longer bundle Corepack, and the workflow uses the current major versions
+of the actions (`actions/checkout@v7`, `actions/setup-node@v7`,
+`actions/upload-artifact@v7`, `actions/download-artifact@v8`,
+`pnpm/action-setup@v6`).
 `--no-ci` leaves the workflow out.

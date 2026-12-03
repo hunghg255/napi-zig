@@ -1,10 +1,11 @@
-// node bench/fairness.mjs [--rounds 15] [--ms 150] [--filter <regex>]
+// node bench/fairness.mjs [--rounds 15] [--ms 150] [--filter <regex>] [--stat-loops 1]
 //                         <label>=<bench_zig.node> [<label>=<bench_zig.node> ...]
 //
 // How much of the event loop the async iterators and streams leave to other
 // I/O: an `fs.stat` loop (one call at a time) runs next to 0, 1 and 4 loops
 // over a stream or iterator of the bench addon, and both rates are counted
-// (ops per second). Several builds of the addon (e.g. two releases) are
+// (ops per second; `--stat-loops 4`: four `fs.stat` loops at once, which
+// need as many pool threads). Several builds of the addon (e.g. two releases) are
 // loaded into one process and measured in alternation, round after round,
 // so that a noisy machine slows them alike; the medians are printed.
 // Runs under Bun too (`bun bench/fairness.mjs ...`). Build the addon with
@@ -20,10 +21,12 @@ const { values: options, positionals } = parseArgs({
     rounds: { type: 'string', default: '15' },
     ms: { type: 'string', default: '150' },
     filter: { type: 'string' },
+    'stat-loops': { type: 'string', default: '1' },
   },
 })
 const rounds = Number(options.rounds)
 const windowMs = Number(options.ms)
+const statLoops = Number(options['stat-loops'])
 const builds = positionals.map((arg) => {
   const at = arg.indexOf('=')
   return { label: arg.slice(0, at), m: require(arg.slice(at + 1)) }
@@ -95,7 +98,7 @@ async function measure(m, workload, loops, withStat) {
   const runs = Array.from({ length: loops }, () => ({ on: true, items: 0 }))
   const statRun = { on: withStat, items: 0 }
   const done = runs.map((run) => workloads[workload](m, run))
-  if (withStat) done.push(statLoop(statRun))
+  if (withStat) for (let i = 0; i < statLoops; i++) done.push(statLoop(statRun))
   const start = performance.now()
   await new Promise((resolve) => setTimeout(resolve, windowMs))
   const seconds = (performance.now() - start) / 1000
@@ -108,7 +111,7 @@ async function measure(m, workload, loops, withStat) {
   return { items: items / seconds, stats: stats / seconds }
 }
 
-const cases = [{ name: 'fs.stat alone', workload: 'range', loops: 0, stat: true, show: 'stats' }]
+const cases = [{ name: statLoops === 1 ? 'fs.stat alone' : `fs.stat x${statLoops} alone`, workload: 'range', loops: 0, stat: true, show: 'stats' }]
 for (const workload of Object.keys(workloads)) {
   cases.push({ name: `${workload} alone`, workload, loops: 1, stat: false, show: 'items' })
   cases.push({ name: `${workload} x1 + stat`, workload, loops: 1, stat: true, show: 'both' })

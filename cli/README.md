@@ -167,16 +167,67 @@ napi-zig new my-addon --package-manager pnpm --no-ci
 - `--no-ci`: no `.github/workflows/ci.yml`.
 - `--package-manager npm|pnpm|yarn|bun` (default `npm`): the commands of
   the next steps `new` prints and of the workflow - setting up pnpm, Yarn
-  (corepack) or Bun, installing (not frozen, so that the first push works
+  (Corepack, installed from npm in each job from 1.21: Node.js 25 and
+  later no longer bundle it) or Bun, installing (not frozen, so that the first push works
   before a lockfile is committed; make it strict once it is), and running
   `napi-zig` (`pnpm exec`, `yarn`, `bunx`) and the tests (`pnpm test`,
   `yarn test`, `bun run test`). With yarn, `.yarnrc.yml` sets
   `nodeLinker: node-modules`. Publishing still goes through `npm
   publish`.
 
+The workflow (1.21) tests on Node.js 22 and 24 (20 reached its end of
+life in April 2026), builds and publishes with Node.js 24, and uses the
+current major versions of the actions (`actions/checkout@v7`,
+`actions/setup-node@v7`, `actions/upload-artifact@v7`,
+`actions/download-artifact@v8`, `pnpm/action-setup@v6`).
+
+### Publishing from CI: trusted publishing
+
+The workflow publishes a `v*` tag with npm trusted publishing (1.21):
+the publish job has `id-token: write`, and Node.js 24's npm (11.5.1 or
+later) exchanges the job's OIDC token for a short-lived token for each
+package it publishes - `napi-zig publish` runs `npm publish` once per
+package, the platform packages and then the main one, and each exchange is
+for that package alone. So every package must trust the workflow on
+npmjs.com: the main package and each `<name>-<target>` package (`ls npm/`
+after `napi-zig artifacts`). In each package's settings: Trusted
+Publisher, GitHub Actions, your user or organization, the repository, the
+workflow filename `ci.yml`, and "npm publish" among the allowed actions.
+With npm 11.15 or later, from the command line:
+
+```sh
+npm trust github <package> --repo <owner>/<repo> --file ci.yml --allow-publish
+```
+
+- A package must already exist on npm to trust a workflow: publish the
+  first version of each package (and of a platform package that a new
+  target adds later) another way - best `napi-zig publish` from your
+  machine, signed in to npm with two-factor authentication. npm drops a
+  trusted publisher that has not published within 2 days of being added.
+- An `NPM_TOKEN` repository secret still works: the publish step passes it
+  as `NODE_AUTH_TOKEN` (empty without the secret, so npm sends no token).
+  npm uses trusted publishing for each package that trusts the workflow
+  and the token for any other, so both can be used while migrating; delete
+  the secret once every package trusts the workflow. To publish from CI, a
+  granular access token must be set to bypass two-factor authentication,
+  which npm restricts for direct publishing.
+- In GitHub Actions with an OIDC token, `napi-zig publish` prints which
+  npm will publish and how, and warns when that npm is older than 11.5.1.
+- Trusted publishing needs the package's `"repository"` to be the GitHub
+  repository it is published from, as provenance does; the job names it
+  in package.json when that has none, and `napi-zig artifacts` copies it
+  into the platform packages. With trusted publishing npm makes the
+  provenance statement by itself from a public repository; the workflow
+  still passes `--provenance` (so `publish` checks every package's
+  `"repository"` before anything is uploaded, and a token publishes with
+  provenance too). npm makes no provenance for a private repository, where
+  `--provenance` fails: remove it there.
+
 The CLI's tests generate each kind of project, build it with Zig, run its
 tests and `napi-zig doctor`, and open the demo page in Chromium where
-Playwright is installed.
+Playwright is installed. The repository's Generated CI workflow runs the
+generated workflows on GitHub Actions; its publish job is a dry run, in
+which npm asks a stand-in for an OIDC token for every package.
 
 ## Rebuilding on changes
 

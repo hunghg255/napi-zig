@@ -11,7 +11,7 @@ import { crc32, fingerprint, zigName } from '../lib/new.mjs'
 import { buildsNative, optimizeMode, zigBuildArgs } from '../lib/build.mjs'
 import { ANDROID_API, TARGETS, androidLibcFile, findTarget, hostTargetId, targetId, zigTriple } from '../lib/targets.mjs'
 import { createUniversal, machoArch, readUniversal } from '../lib/macho.mjs'
-import { isPublished, npmCommand, npmEnv } from '../lib/publish.mjs'
+import { isPublished, npmCommand, npmEnv, trustedPublishing } from '../lib/publish.mjs'
 import { wasmMemoryImport } from '../lib/wasm-memory.mjs'
 import { MAIN_ENTRY } from '../lib/artifacts.mjs'
 import { esmEntry, exportedNames } from '../lib/esm.mjs'
@@ -345,8 +345,8 @@ describe('napi-zig', () => {
     // tested with an x64 Node.js on Apple silicon, every job time-limited.
     const workflow = readFileSync(join(project, '.github', 'workflows', 'ci.yml'), 'utf8')
     assert.doesNotMatch(workflow, /macos-1[0-3]\b/)
-    assert.match(workflow, /node: \[20, 22, 24\]/)
-    assert.match(workflow, /- os: macos-latest\n\s+node: 22\n\s+arch: x64/)
+    assert.match(workflow, /node: \[22, 24\]/)
+    assert.match(workflow, /- os: macos-latest\n\s+node: 24\n\s+arch: x64/)
     const jobs = workflow.slice(workflow.indexOf('\njobs:\n'))
     assert.deepEqual(jobs.match(/^ {2}[a-z]+:$/gm), ['  build:', '  test:', '  publish:'])
     assert.equal(jobs.match(/^ {4}timeout-minutes: \d+$/gm)?.length, 3)
@@ -1088,6 +1088,27 @@ process.exit(2)
       else process.env.NAPI_ZIG_NPM = saved
     }
   })
+})
+
+// Trusted publishing (1.21): where the job can have an OIDC token, publish
+// says how npm will authenticate, and warns when npm is too old for it.
+test('trustedPublishing: only with an OIDC token, and npm 11.5.1 or later', () => {
+  let asked = 0
+  const version = (v) => () => (asked++, v)
+  assert.equal(trustedPublishing({ GITHUB_ACTIONS: 'true' }, version('11.6.0')), null, 'no id-token: write')
+  assert.equal(trustedPublishing({ ACTIONS_ID_TOKEN_REQUEST_URL: 'https://x' }, version('11.6.0')), null, 'not GitHub Actions')
+  assert.equal(asked, 0, 'npm is not asked its version without a token')
+  const github = { GITHUB_ACTIONS: 'true', ACTIONS_ID_TOKEN_REQUEST_URL: 'https://x', ACTIONS_ID_TOKEN_REQUEST_TOKEN: 't' }
+  for (const v of ['11.5.1', '11.10.0', '12.0.0']) {
+    assert.match(trustedPublishing(github, version(v)).note, new RegExp(`^npm ${v.replaceAll('.', '\\.')}: trusted publishing \\(OIDC\\) for each package that trusts this workflow on npmjs\\.com, npm's configured token, if any`), v)
+  }
+  assert.match(trustedPublishing({ ...github, NODE_AUTH_TOKEN: 'npm_x' }, version('11.6.0')).note, /, the token in NODE_AUTH_TOKEN for any other$/)
+  // (What the generated workflow passes without an NPM_TOKEN secret.)
+  assert.match(trustedPublishing({ ...github, NODE_AUTH_TOKEN: '' }, version('11.6.0')).note, /\(NODE_AUTH_TOKEN is empty\) for any other$/)
+  assert.match(trustedPublishing({ NPM_ID_TOKEN: 'jwt' }, version('11.6.0')).note, /trusted publishing/)
+  for (const v of ['10.9.4', '11.5.0', '11.4.9']) {
+    assert.match(trustedPublishing(github, version(v)).warning, new RegExp(`^npm ${v.replaceAll('.', '\\.')} cannot use trusted publishing \\(OIDC\\), which needs npm 11\\.5\\.1 or later`), v)
+  }
 })
 
 // `yarn napi-zig publish` (Yarn 1) runs with npm_config_registry set to

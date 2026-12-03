@@ -5,6 +5,120 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
+## [1.21.0]
+
+### Changed
+
+- **A wasm package's `./load`, `./wasm` and `./worker` exports are
+  stable** (1.15), with the threaded browser `load({ worker })`, the main
+  package's re-exports (`<package>/<target>/load`, ..., 1.16) and their
+  declarations: 1.19 and 1.20 did not change them. See `docs/API.md`.
+
+- **The workflow `napi-zig new` generates publishes with npm trusted
+  publishing (OIDC).** npm restricts direct publishing with tokens that
+  bypass two-factor authentication, which is what a CI token had to be.
+  The publish job (already `id-token: write`) now runs on Node.js 24,
+  whose npm (11.5.1 or later) exchanges the job's OIDC token for a
+  short-lived publish token; `napi-zig publish` runs `npm publish` once
+  per package, so the exchange happens for each platform package and the
+  main package in turn, and each of them must trust the repository's
+  `ci.yml` on npmjs.com ("npm publish" allowed; `npm trust github` does it
+  from npm 11.15). A package must exist to trust a workflow, so a first
+  version is still published another way - from your machine, or with the
+  `NPM_TOKEN` secret, which the step still passes as `NODE_AUTH_TOKEN`
+  (empty without the secret, so npm sends no token): npm uses trusted
+  publishing for each package that trusts the workflow and the token for
+  any other. The workflow's comments, `napi-zig new`'s output, the CLI
+  README and the CI guide say how. `--provenance` stays: trusted
+  publishing makes the statement anyway (from a public repository), but
+  with it `publish` still checks that every package names its
+  `"repository"`, which trusted publishing needs as well, before anything
+  is uploaded, and a token still publishes with provenance. The publish
+  job turns off setup-node's caching (`package-manager-cache: false`), as
+  npm advises for a job that can publish. In GitHub Actions with an OIDC
+  token, `napi-zig publish` now says which npm publishes and how, and
+  warns when that npm is older than 11.5.1.
+- **The generated workflow tests on Node.js 22 and 24.** Node.js 20
+  reached its end of life in April 2026; the test matrix drops it, and the
+  build job, the publish job and the darwin-x64 job under Rosetta 2 run
+  Node.js 24. The generated package.json still sets no `engines`: the
+  addon is a Node-API 8 addon and loads on every Node.js with it (18.17
+  and later, as docs/API.md says), whichever versions its own CI runs.
+  napi-zig's CI keeps testing the framework on Node.js 20 (Linux), which
+  it still supports.
+- **The generated workflow uses the actions' current major versions**:
+  `actions/checkout@v7`, `actions/setup-node@v7`,
+  `actions/upload-artifact@v7`, `actions/download-artifact@v8` and
+  `pnpm/action-setup@v6` (from v4); `mlugg/setup-zig@v2` and
+  `oven-sh/setup-bun@v2` are current. They run on Node.js 24 (self-hosted
+  runners need Actions Runner 2.327.1 or later). For this workflow they
+  behave as before: setup-node caches by itself only for a package.json
+  naming npm as its package manager, which a new project does not;
+  upload-artifact still zips and leaves out hidden files (since 4.4), and
+  download-artifact still extracts a named artifact into its path, now
+  failing on a digest mismatch. The Generated CI workflow moves to the same
+  versions.
+- **Generated CI** (`.github/workflows/generated-ci.yml`) runs the
+  generated workflow's build and publish jobs on Node.js 24 and its test
+  job on Node.js 22 on Linux (Yarn 4 too) instead of Node.js 20.
+  `tools/run-generated-ci.mjs` gives a job with `id-token: write` what
+  GitHub gives it for OIDC, a URL to ask for an ID token, served by a
+  stand-in that hands out none: the publish job's dry run passes only if
+  npm asked it for a token for registry.npmjs.org for every package
+  `napi-zig publish` publishes (an npm too old for trusted publishing asks
+  for none). It also leaves hidden files out of uploaded artifacts, as
+  upload-artifact does, installs `npm install --global` packages into the
+  job's own directory (for real on a GitHub runner), refuses `corepack enable` with no Corepack installed
+  by the job, and refuses setup-node's automatic cache without a lockfile.
+
+- **Several fast streams at once keep their speed while the event loop
+  gets its turns.** 1.20's turns cost several busy async iterators and
+  streams up to about a quarter of their items per second under Node.js.
+  Measured, most of that was not the turns' own work but steps falling
+  back to the thread pool's queue, which costs the JS thread several times
+  as much per step: a pool thread whose result waited for the turn gave up
+  its wait (50 us) before the turn was over, and with only two pool
+  threads allowed to wait, the steps of a third and fourth stream all went
+  through the queue. Now a pool thread whose result waits for a turn
+  sleeps until its next step comes (up to 1 ms; the JS thread wakes it
+  as it hands the step over), up to three pool threads wait at a time
+  instead of two (one fewer than the CPUs on smaller machines; while three
+  wait they give their CPU to other threads between checks), and the
+  results run for 75 us without a turn instead of 100. Alternating the
+  1.19, 1.20 and new builds in one process (bench/fairness.mjs, medians
+  of 21 and 31 rounds; bench/README.md), items/s and `fs.stat` calls/s
+  next to them under Node.js 22: four `ReadableStream`s 151.4k / 1.7k
+  (1.19) -> 112.5k / 4.0k (1.20) -> 133.2k / 5.9k, two concurrent
+  duplexes 40.5k / 4.8k -> 34.8k / 8.4k -> 47.9k / 9.6k, four write loops
+  69.3k / 4.0k -> 68.8k / 5.9k -> 115.1k / 6.9k, four transforms 39.7k /
+  5.1k -> 37.0k / 7.2k -> 56.9k / 8.4k; four `for await` loops over
+  plain iterators about 1.8x. Single loops keep their speed; one
+  `ReadableStream` stays about 10% behind 1.19 (the turns' own work on
+  the JS thread, for 10k instead of 4.4k `fs.stat` calls/s). Under Bun
+  1.4.5 four transforms trade turns for items (64.9k / 12.8k against
+  51.5k / 18.5k in 1.20 and 50.3k / 17.0k in 1.19); the other cases are
+  mostly within about a tenth of 1.20 on both counts. The price is pool
+  capacity: with three or more streams busy, other pool work (file system
+  calls, `Async` tasks) has one of libuv's four threads to itself instead
+  of two (four concurrent `fs.stat` loops next to the streams still got
+  more calls through than with 1.20); raise `UV_THREADPOOL_SIZE` if a
+  workload needs more. `bench/fairness.mjs` takes `--stat-loops <n>` for
+  that measurement. Natively only, as before.
+
+### Fixed
+
+- **Yarn in the generated workflow no longer relies on the Corepack
+  bundled with Node.js**, which Node.js 25 and later no longer bundle.
+  Each job that uses Yarn installs it first (`npm install --global
+  --force corepack@latest`, then `corepack enable`), on Node.js 22 and 24
+  as well, where this also replaces the bundled Corepack with the current
+  one. `--force` replaces the `yarn` command a runner may already have
+  installed globally (the Windows runners do).
+- 1.20's entry below said npm "no longer issues automation tokens". More
+  precisely: npm's classic tokens, automation tokens among them, can no
+  longer be created and were revoked in late 2025; granular access
+  tokens, which can be set to bypass two-factor authentication, remain.
+
 ## [1.20.0]
 
 ### Added
@@ -109,7 +223,8 @@ what the version number covers.
   start, saying what to add, when a package to publish has no
   `repository`, instead of failing after the first upload attempt.
 - The generated workflow's comment asks for an npm granular access token:
-  npm no longer issues automation tokens.
+  npm's classic tokens, automation tokens among them, can no longer be
+  created (wording corrected in 1.21).
 
 ## [1.19.0]
 

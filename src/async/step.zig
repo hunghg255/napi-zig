@@ -115,11 +115,14 @@ pub const Held = struct {
 /// vain the next steps go straight back to the pool (1, then 2, 4... up to
 /// 64 steps with each miss in a row); a pool thread never waits after a
 /// step that ended its producer, failed or returned `.pending`; at most
-/// two pool threads of the process wait at a time (one on a machine with
-/// two CPUs, none with one), whatever the number of lanes; and a pool
-/// thread gives itself back to the pool after 128 steps in a row, so that
-/// work queued behind it gets its turn. Not on WebAssembly (there `run` is
-/// used).
+/// three pool threads of the process wait at a time (one fewer than the
+/// CPUs with fewer than four), whatever the number of lanes, and while
+/// three do, they give their CPU to any other thread that wants it between
+/// checks (1.21: two waited before, and with more lanes busy the steps of
+/// the others went through the pool, which costs the JS thread several
+/// times as much per step); and a pool thread gives itself back to the
+/// pool after 128 steps in a row, so that work queued behind it gets its
+/// turn. Not on WebAssembly (there `run` is used).
 ///
 /// Other callbacks get their turns (1.20). Node.js runs the posts of a
 /// thread-safe function in a loop for as long as new ones come in while it
@@ -138,11 +141,15 @@ pub const Held = struct {
 /// each lane goes there as well, which ends the loop (nothing more comes
 /// in for it). Results that come with turns of the loop between them are
 /// not held up. A pool thread whose result waits for a turn waits for the
-/// next step as usual, but not getting it in time does not count as a wait
-/// in vain (the turn took the time, not the consumer).
+/// next step as usual and then, since the turn may take longer (other
+/// callbacks run in it), sleeps until the step comes, for up to `park_ns`
+/// (1.21: it went back to the pool before, and the lane's next steps went
+/// through the pool); not getting it in time does not count as a wait in
+/// vain (the turn took the time, not the consumer).
 pub const Lane = struct {
     vtable: *const VTable,
-    state: std.atomic.Value(u8) = .init(idle),
+    /// (32 bits: a pool thread may sleep on it, `parked`.)
+    state: std.atomic.Value(u32) = .init(idle),
     /// Steps left before a pool thread waits again, and how many the next
     /// wait in vain sets (pool threads only, one at a time).
     skip: u8 = 0,
@@ -169,16 +176,22 @@ pub const Lane = struct {
         release: *const fn (lane: *Lane, env: Env) void,
     };
 
-    const idle: u8 = 0;
+    const idle: u32 = 0;
     /// A pool thread waits for the next step.
-    const lingering: u8 = 1;
+    const lingering: u32 = 1;
     /// The JS thread gave the waiting pool thread a step.
-    const handed: u8 = 2;
+    const handed: u32 = 2;
     /// A pool thread runs a step.
-    const running: u8 = 3;
+    const running: u32 = 3;
+    /// A pool thread whose result waits for a turn of the event loop
+    /// sleeps until the next step (the JS thread wakes it as it hands the
+    /// step over).
+    const parked: u32 = 4;
 
     /// How long a pool thread waits for the next step.
     const linger_ns = 50 * std.time.ns_per_us;
+    /// How long it then sleeps at most if its result waits for a turn.
+    const park_ns = 1000 * std.time.ns_per_us;
     const max_backoff: u8 = 64;
 
     /// Steps one pool job runs at most before it gives its thread back.
@@ -186,8 +199,9 @@ pub const Lane = struct {
 
     /// How long results may come in a row before the event loop gets a
     /// turn (see `Lane`). Shorter gives other callbacks more turns and
-    /// costs several lanes at once more of their speed (bench/README.md).
-    const burst_ns = 100 * std.time.ns_per_us;
+    /// costs several lanes at once more of their speed (bench/README.md;
+    /// 100 us in 1.20).
+    const burst_ns = 75 * std.time.ns_per_us;
 
     /// Per JS thread, that is per event loop: when the first result since
     /// the last turn came (0: none since), whether the marker is on its
@@ -200,7 +214,7 @@ pub const Lane = struct {
     const marker: *anyopaque = &marker_target;
 
     /// How many pool threads may wait at once (0xff: not known yet):
-    /// 2, or 1 with two CPUs, 0 with one.
+    /// 3, or one fewer than the CPUs.
     var max_lingering: std.atomic.Value(u8) = .init(0xff);
     /// Pool jobs that have waited (and still run).
     var lingering_jobs: std.atomic.Value(u32) = .init(0);
@@ -214,6 +228,10 @@ pub const Lane = struct {
         comptime std.debug.assert(enabled);
         lane.after_turn = turn_due;
         if (lane.state.cmpxchgStrong(lingering, handed, .acq_rel, .monotonic) == null) return;
+        if (lane.state.cmpxchgStrong(parked, handed, .acq_rel, .monotonic) == null) {
+            std.Io.Threaded.global_single_threaded.io().futexWake(u32, &lane.state.raw, 1);
+            return;
+        }
         if (lane.tsfns == null) try lane.setUp(env);
         const job = try config.allocator.create(Job);
         job.* = .{ .lane = lane };
@@ -306,7 +324,7 @@ pub const Lane = struct {
         var limit = max_lingering.load(.monotonic);
         if (limit == 0xff) {
             const count = std.Thread.getCpuCount() catch 1;
-            limit = @intCast(@min(count -| 1, 2));
+            limit = @intCast(@min(count -| 1, 3));
             max_lingering.store(limit, .monotonic);
         }
         if (lingering_jobs.fetchAdd(1, .monotonic) >= limit) {
@@ -328,8 +346,9 @@ pub const Lane = struct {
 
     /// Pool thread, state `lingering`: waits for a step. False if none
     /// came in time (the lane is `idle` again). `after_turn`: the result
-    /// waits for a turn of the event loop, so a wait in vain is not the
-    /// consumer's (no back-off).
+    /// waits for a turn of the event loop, so the thread then sleeps until
+    /// the step comes (`park`), and a wait in vain is not the consumer's
+    /// (no back-off).
     fn awaitStep(lane: *Lane, after_turn: bool) bool {
         const io = std.Io.Threaded.global_single_threaded.io();
         const deadline = std.Io.Timestamp.now(io, .awake).nanoseconds + linger_ns;
@@ -337,13 +356,20 @@ pub const Lane = struct {
         while (lane.state.load(.acquire) != handed) {
             std.atomic.spinLoopHint();
             spins +%= 1;
-            if (spins % 64 != 0 or std.Io.Timestamp.now(io, .awake).nanoseconds < deadline) continue;
+            if (spins % 64 != 0) continue;
+            // (Three threads waiting leave one CPU of four to the JS
+            // thread: the other threads that run - a file system call's,
+            // the engine's - get theirs.)
+            if (lingering_jobs.load(.monotonic) > 2) std.Thread.yield() catch {};
+            if (std.Io.Timestamp.now(io, .awake).nanoseconds < deadline) continue;
+            if (after_turn) {
+                if (lane.park()) break;
+                return false;
+            }
             // In vain: the next steps do not wait (set before the lane is
             // given back, for the next pool job to see).
-            if (!after_turn) {
-                lane.backoff = if (lane.backoff == 0) 1 else @min(lane.backoff *| 2, max_backoff);
-                lane.skip = lane.backoff;
-            }
+            lane.backoff = if (lane.backoff == 0) 1 else @min(lane.backoff *| 2, max_backoff);
+            lane.skip = lane.backoff;
             if (lane.state.cmpxchgStrong(lingering, idle, .release, .acquire) == null) return false;
             break; // (handed over just now)
         }
@@ -351,6 +377,26 @@ pub const Lane = struct {
         lane.skip = 0;
         lane.state.store(running, .monotonic);
         return true;
+    }
+
+    /// Pool thread, state `lingering`: sleeps until the step is handed
+    /// over, for up to `park_ns`. False if none came (the lane is `idle`
+    /// again).
+    fn park(lane: *Lane) bool {
+        if (lane.state.cmpxchgStrong(lingering, parked, .acq_rel, .acquire) != null) return true; // (handed)
+        const io = std.Io.Threaded.global_single_threaded.io();
+        const deadline = std.Io.Timestamp.now(io, .awake).nanoseconds + park_ns;
+        while (true) {
+            const now = std.Io.Timestamp.now(io, .awake).nanoseconds;
+            if (now >= deadline) break;
+            io.futexWaitTimeout(u32, &lane.state.raw, parked, .{ .duration = .{
+                .raw = .{ .nanoseconds = deadline - now },
+                .clock = .awake,
+            } }) catch {};
+            if (lane.state.load(.acquire) == handed) return true;
+        }
+        // (Handed over just now if this fails.)
+        return lane.state.cmpxchgStrong(parked, idle, .release, .acquire) != null;
     }
 
     /// A pool job: runs steps until none comes in time.

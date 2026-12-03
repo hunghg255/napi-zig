@@ -20,8 +20,9 @@
 //     script has set up Zig, Node.js, pnpm and Bun, and their versions must
 //     be the ones the step asks for;
 //   - upload-artifact/download-artifact move files through a directory
-//     (`--artifacts`), with their path patterns, so a file the build job
-//     does not upload is missing in the test and publish jobs;
+//     (`--artifacts`), with their path patterns and without hidden files
+//     (unless `include-hidden-files`), so a file the build job does not
+//     upload is missing in the test and publish jobs;
 //   - of the test job's matrix, the combinations for this runner (`--os`,
 //     the Node.js major running this script, its architecture) run; at
 //     least one must, and their test runs must pass with nothing skipped;
@@ -29,9 +30,18 @@
 //     napi-zig-ci/<variant> repository, with `--dry-run` added to
 //     `napi-zig publish` (it checks every package, npm packs them and
 //     uploads nothing; npm makes no provenance statement on a dry run).
-//   - `corepack enable` installs its shims into a directory of the job's
-//     (first in PATH for the job's next steps), not next to this machine's
-//     node.
+//     A job with `id-token: write` gets what GitHub gives it for OIDC - a
+//     URL to ask for an ID token, served here, which hands out none - so
+//     its npm tries trusted publishing as on GitHub, then goes on without
+//     a token: each package `napi-zig publish` publishes must have asked
+//     for an ID token for registry.npmjs.org (an npm older than 11.5.1
+//     asks for none);
+//   - `npm install --global [--force] <package>` installs into a directory of the
+//     job's (on a GitHub runner, as it is), and `corepack enable` its shims
+//     into another, both first in PATH for the job's next steps, not next
+//     to this machine's node.
+//     `corepack enable` needs Corepack installed by an earlier step of the
+//     job: Node.js 25 and later do not bundle it.
 //
 // Before any job runs, every `runs-on` of the workflow (each matrix
 // combination) must be a GitHub-hosted runner label, and with
@@ -40,9 +50,10 @@
 // The YAML is read by tools/workflow-yaml.mjs (no dependencies; strict
 // about what it does not support). See .github/workflows/generated-ci.yml
 // for how CI runs this on each OS.
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -281,8 +292,13 @@ function output(command, args, options = {}) {
   return result.stdout.trim()
 }
 
-/** The files in `dir` an upload-artifact `path:` pattern list selects (paths relative to dir). */
-export function matchArtifactPaths(dir, patterns) {
+/**
+ * The files in `dir` an upload-artifact `path:` pattern list selects (paths
+ * relative to dir). As upload-artifact (from 4.4), without hidden files - a
+ * name, or a directory in its path, starting with "." - unless
+ * `includeHidden`.
+ */
+export function matchArtifactPaths(dir, patterns, { includeHidden = false } = {}) {
   const found = new Set()
   for (const raw of patterns.split('\n').map((line) => line.trim()).filter(Boolean)) {
     if (raw.startsWith('!') || raw.includes('**')) throw new Error(`upload-artifact pattern ${raw}: not supported by this runner`)
@@ -300,7 +316,7 @@ export function matchArtifactPaths(dir, patterns) {
     for (const path of current) {
       const full = join(dir, path)
       const files = statSync(full).isDirectory() ? walk(full).map((file) => relative(dir, file).replaceAll('\\', '/')) : [path]
-      for (const file of files) found.add(file)
+      for (const file of files) if (includeHidden || !file.split('/').some((part) => part.startsWith('.'))) found.add(file)
     }
   }
   return [...found].sort()
@@ -318,6 +334,51 @@ function satisfiesCaret(range, version) {
   const [a, b, c] = match.slice(1).map(Number)
   if (!range.startsWith('^')) return major === a && minor === b && patch === c
   return major === a && (minor > b || (minor === b && patch >= c))
+}
+
+/**
+ * What a job with `id-token: write` gets for OIDC, as on GitHub: a URL to
+ * ask for an ID token, and a token to ask with. Served by a process of its
+ * own (the steps run synchronously), which logs each request as a JSON
+ * line to `log` and answers with no token, so that npm goes on as it does
+ * where it gets none (and nothing is sent to the registry). Resolves to
+ * `{ env, requests(), stop() }`.
+ */
+export async function startOidcServer(log) {
+  const token = 'napi-zig-ci-request-token'
+  const source = `
+    const { appendFileSync } = require('node:fs')
+    const server = require('node:http').createServer((req, res) => {
+      appendFileSync(process.argv[1], JSON.stringify({ method: req.method, url: req.url, authorization: req.headers.authorization ?? null }) + '\\n')
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end('{}')
+    })
+    server.listen(0, '127.0.0.1', () => console.log(server.address().port))
+  `
+  writeFileSync(log, '')
+  const child = spawn(process.execPath, ['-e', source, log], { stdio: ['ignore', 'pipe', 'inherit'] })
+  const port = await new Promise((resolvePort, reject) => {
+    child.once('error', reject)
+    child.once('exit', (code) => reject(new Error(`the OIDC stand-in exited with code ${code}`)))
+    createInterface({ input: child.stdout }).once('line', (line) => resolvePort(Number(line)))
+  })
+  child.removeAllListeners('exit')
+  return {
+    env: {
+      GITHUB_ACTIONS: 'true',
+      ACTIONS_ID_TOKEN_REQUEST_URL: `http://127.0.0.1:${port}/token?api-version=2.0`,
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: token,
+    },
+    requests: () => readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)),
+    stop: () => child.kill(),
+  }
+}
+
+/** Whether a job (or else the workflow) grants `id-token: write`. */
+function grantsIdToken(workflow, job) {
+  const permissions = job.permissions ?? workflow.permissions
+  if (permissions === 'write-all') return true
+  return typeof permissions === 'object' && permissions !== null && permissions['id-token'] === 'write'
 }
 
 class Runner {
@@ -457,8 +518,14 @@ class Runner {
       rmSync(workspace, { recursive: true, force: true })
       cpSync(this.source, workspace, { recursive: true })
       const testsBefore = this.testSummaries.length
-      // Directories this job adds to PATH (corepack's shims).
+      // Directories this job adds to PATH (global npm installs, corepack's
+      // shims), and the packages it installed globally.
       this.jobPath = []
+      this.jobInstalled = []
+      // OIDC, where the job may ask for an ID token.
+      this.jobEnv = grantsIdToken(this.workflow, job) && this.oidc ? this.oidc.env : {}
+      const oidcBefore = this.oidc?.requests().length ?? 0
+      this.publishedPackages = null
       for (const [index, step] of (job.steps ?? []).entries()) {
         const jobEnv = { ...workflowEnv, ...(job.env ?? {}) }
         const context = this.context({ matrix, env: jobEnv, ref })
@@ -472,6 +539,7 @@ class Runner {
         if (step.uses) this.action(step, { ...context, env }, workspace)
         else this.runStep(step, { ...context, env }, env, workspace, id)
       }
+      if (this.publishedPackages !== null) this.checkTrustedPublishing(name, job, this.oidc?.requests().slice(oidcBefore) ?? [])
       if (id === 'test') {
         const runs = this.testSummaries.slice(testsBefore)
         if (!runs.length) throw new Error(`job ${name}: no test run reported its results`)
@@ -481,6 +549,27 @@ class Runner {
         console.log(`napi-zig-ci: job ${name}: ${runs.map((run) => `${run.pass} passed`).join(', ')}, none skipped`)
       }
     }
+  }
+
+  /**
+   * After a job that ran `napi-zig publish`: it may ask for an ID token,
+   * and its npm asked for one, for registry.npmjs.org, for each package -
+   * what trusted publishing needs, short of a package that trusts the
+   * workflow.
+   */
+  checkTrustedPublishing(name, job, requests) {
+    if (!grantsIdToken(this.workflow, job)) throw new Error(`job ${name}: no id-token: write, which trusted publishing needs`)
+    const asked = requests.filter((request) => {
+      const url = new URL(request.url, 'http://localhost')
+      return url.pathname === '/token' && url.searchParams.get('audience') === 'npm:registry.npmjs.org' && request.authorization === `Bearer ${this.oidc.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}`
+    })
+    if (asked.length !== this.publishedPackages) {
+      throw new Error(
+        `job ${name}: npm asked for ${asked.length} ID token(s) for registry.npmjs.org, for ${this.publishedPackages} packages ` +
+          `(trusted publishing needs npm 11.5.1 or later: ${requests.length} request(s) in all)`,
+      )
+    }
+    console.log(`napi-zig-ci: job ${name}: npm asked for an ID token for each of the ${asked.length} packages (trusted publishing)`)
   }
 
   /** Whether a matrix combination of a job is the one this runner can be. */
@@ -516,6 +605,11 @@ class Runner {
         if (inputs['node-version'] && inputs['node-version'] !== major) throw new Error(`${step.uses} asks for Node.js ${inputs['node-version']}, this is ${process.version}`)
         if ((inputs.architecture || runnerArch()) !== process.arch) throw new Error(`${step.uses} asks for a ${inputs.architecture || runnerArch()} Node.js, this is ${process.arch}`)
         if (inputs.cache) throw new Error(`${step.uses}: cache: ${inputs.cache} fails without a lockfile, which a new project does not have`)
+        // (From v5 it caches by itself where package.json names npm as its package manager; from v6 only there.)
+        const manager = this.pkg.packageManager ?? this.pkg.devEngines?.packageManager?.name ?? ''
+        if (inputs['package-manager-cache'] !== 'false' && /^npm(@|$)/.test(manager)) {
+          throw new Error(`${step.uses}: caches by itself, as package.json names npm as its package manager, which fails without a lockfile`)
+        }
         console.log(`(node ${process.version} ${process.arch}${inputs['registry-url'] ? `, registry ${inputs['registry-url']}` : ''})`)
         return
       }
@@ -530,7 +624,8 @@ class Runner {
         return
       case 'actions/upload-artifact': {
         if (!inputs.name || !inputs.path) throw new Error(`${step.uses} needs a name and a path here`)
-        const files = matchArtifactPaths(workspace, inputs.path)
+        if ((inputs.archive ?? 'true') !== 'true') throw new Error(`${step.uses}: archive: ${inputs.archive} is not supported by this runner`)
+        const files = matchArtifactPaths(workspace, inputs.path, { includeHidden: inputs['include-hidden-files'] === 'true' })
         if (!files.length && (inputs['if-no-files-found'] ?? 'warn') === 'error') throw new Error(`${step.uses}: no files match ${inputs.path}`)
         const dest = join(this.artifacts, inputs.name)
         rmSync(dest, { recursive: true, force: true })
@@ -558,8 +653,28 @@ class Runner {
       // Check and pack every package, upload nothing.
       script = script.replace(/\bnapi-zig publish\b(.*)/g, (line, rest) => `napi-zig publish${rest} --dry-run`)
       console.log(`(a dry run: ${script.trim()})`)
+      // (The platform packages and the main one: none of them is on npm.)
+      const npmDir = join(workspace, 'npm')
+      this.publishedPackages = 1 + (existsSync(npmDir) ? readdirSync(npmDir).filter((dir) => existsSync(join(npmDir, dir, 'package.json'))).length : 0)
+    }
+    const globalInstall = /^(\s*npm (?:install|i) (?:--global|-g) (?:--force )?)(\S+)\s*$/gm
+    const installs = [...script.matchAll(globalInstall)]
+    if (installs.length > 0) {
+      for (const [, , spec] of installs) this.jobInstalled.push(spec.replace(/(.)@.*$/, '$1'))
+      if (process.env.GITHUB_ACTIONS === 'true') {
+        // A GitHub runner, which is thrown away: next to its node, as there.
+        console.log('(installed for real: this is a GitHub runner)')
+      } else {
+        // Into a directory of this job's, not next to this machine's node.
+        const prefix = join(this.work, 'npm-global', jobId)
+        mkdirSync(prefix, { recursive: true })
+        script = script.replace(globalInstall, (line, start, spec) => `${start}--prefix "${prefix}" ${spec}`)
+        this.jobPath.unshift(process.platform === 'win32' ? prefix : join(prefix, 'bin'))
+        console.log(`(into ${prefix}, first in PATH for the rest of the job)`)
+      }
     }
     if (/^\s*corepack enable\s*$/m.test(script)) {
+      if (!this.jobInstalled.includes('corepack')) throw new Error('corepack enable: no earlier step of the job installs Corepack, which Node.js 25 and later do not bundle')
       // Into a directory of this job's, not next to this machine's node.
       const shims = join(this.work, 'corepack', jobId)
       mkdirSync(shims, { recursive: true })
@@ -597,7 +712,7 @@ class Runner {
       throw new Error(`shell: ${shell} is not supported by this runner`)
     }
     console.log(script.trimEnd().split('\n').map((line) => `> ${line}`).join('\n'))
-    const stepEnv = { ...process.env, CI: 'true', ...env }
+    const stepEnv = { ...process.env, CI: 'true', ...this.jobEnv, ...env }
     const pathKey = Object.keys(stepEnv).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH'
     stepEnv[pathKey] = [...this.jobPath, stepEnv[pathKey]].join(delimiter)
     const result = spawnSync(command, args, { cwd, env: stepEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 })
@@ -652,7 +767,13 @@ async function main() {
   runner.load()
   runner.lint()
   runner.checkRunnerLabels()
-  runner.run(values.jobs.split(',').map((id) => id.trim()).filter(Boolean))
+  const jobs = values.jobs.split(',').map((id) => id.trim()).filter(Boolean)
+  runner.oidc = await startOidcServer(join(work, 'oidc-requests.jsonl'))
+  try {
+    runner.run(jobs)
+  } finally {
+    runner.oidc.stop()
+  }
   console.log(`\nnapi-zig-ci: ${positionals[0]}: the generated workflow's ${values.jobs} job(s) passed`)
 }
 

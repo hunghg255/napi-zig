@@ -132,8 +132,10 @@ export function testRunners(targets) {
   const macX64 = has('darwin-x64', 'darwin-universal')
   if (!os.length && !macX64) return null
   // darwin-x64 alone: that one job is the whole matrix.
-  if (!os.length) return { os: ['macos-latest'], node: [22], arch: 'x64', macX64: false }
-  return { os, node: [20, 22, 24], arch: 'native', macX64 }
+  if (!os.length) return { os: ['macos-latest'], node: [24], arch: 'x64', macX64: false }
+  // The maintained Node.js releases (1.21: 20 reached its end of life in
+  // April 2026).
+  return { os, node: [22, 24], arch: 'native', macX64 }
 }
 
 /**
@@ -268,6 +270,14 @@ export function newProject(options) {
   console.log(`\nNext steps:\n  ${steps.join('\n  ')}`)
   console.log(`\nThen "${pm.run} dev" rebuilds and reruns the tests on every change.`)
   if (flags.WASM) console.log(`"${pm.run} demo" serves a page that loads the WebAssembly build (demo/).`)
+  if (ci) {
+    // (1.21) Trusted publishing is set up per package, on npmjs.com.
+    console.log(
+      `\n.github/workflows/ci.yml publishes v* tags with npm trusted publishing: each package - ${name} and ` +
+        `${name}-<target> for each of the ${targets.length} targets - must trust that workflow on npmjs.com ` +
+        `("npm publish" allowed). A first version is published without it: see the comments at the top of ci.yml.`,
+    )
+  }
   return dir
 }
 

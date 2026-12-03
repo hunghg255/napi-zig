@@ -12,6 +12,20 @@ functions named below - is internal.
 
 ## Stable
 
+1.21 promotes a wasm package's `./load`, `./wasm` and `./worker` exports
+and the threaded browser `load({ worker })` (1.15), with the main
+package's re-exports of them (`<package>/<target>/load`, ..., 1.16) and
+their declarations, after two release cycles without changes: 1.18 last
+changed them (`typesVersions` entries for `node10`, and a `.node.mjs` entry
+under each wasm package's `node` condition), and 1.19 and 1.20 did not
+touch `cli/lib/wasm.mjs`, `cli/lib/esm.mjs`, `cli/lib/artifacts.mjs` or
+`tests/bundlers` (`git log v1.18.0..v1.20.0` lists no commit for them),
+while Vite, webpack, Rollup, esbuild and Parcel build and run them in CI,
+and the pnpm-layout and type-resolution matrices pass. What is stable: the
+export names, what each one is (the table under
+[Bundlers](#bundlers)), `load(options)`'s options and the declared types;
+not the file names inside the packages.
+
 1.19 promotes the CLI's `napi-zig version` and `napi-zig doctor` (both
 1.17) after a release cycle without changes: 1.18 did not touch
 `cli/lib/version.mjs`, `cli/lib/doctor.mjs`, their tests or their
@@ -233,7 +247,7 @@ the failure path pays for it.
 | `napi.ThreadsafeFunction(fn (...) void)` | `call`, `callBlocking`, `acquire`, `release`, `abort`, `ref`, `unref` (results of calls: below). Once its env is gone (a worker that exited or was terminated) `call` / `callBlocking` / `start` / `acquire` fail with `error.Closing` and `release` / `abort` do nothing (1.14; before, they reached memory the host had freed) |
 | `napi.Reference(T)` | fields `ptr`, `ref`; `deinit(env)` |
 | `napi.Iterator(Iter)` | field `state`; `Iter.next(*Iter[, Allocator]) ?Item` or `!?Item`, optional `Iter.deinit` |
-| `napi.AsyncIterator(Iter)` | fields `state`, `read_ahead` (1.3, default 0); same `Iter` contract as `Iterator`, but `next` runs on the thread pool and JS receives an `AsyncIterableIterator<Item>` (`for await`, `Readable.from`, `ReadableStream.from`). Calls are serialized; `return()` ends the iteration (`throw()`: below, 1.12); `deinit` runs on the JS thread (from 1.3), once the iteration is over - `return()` (a `break`), the end, an error, a `throw()` that ends it - and no step is in flight (a step in flight at `return()`: when it finishes), or when the object is collected if it never ends (from 1.15; before, only on collection). Items already read ahead are still handed out after the end; later calls answer `{ done: true }`. With `read_ahead = n` the producer runs up to `n` items ahead of the consumer and pauses when the buffer is full. From 1.18 the pool thread that ran a step may wait up to 50 us (spinning) for the next one, so a consumer that asks at once skips the pool's queue (several times the items per second; at most two pool threads wait at a time, a thread goes back to the pool after 128 steps, and a slow consumer turns the wait off; not on WebAssembly) - which thread runs a step is not part of the contract. (1.2; `next` may also wait without a thread, see `napi.Poll` below) |
+| `napi.AsyncIterator(Iter)` | fields `state`, `read_ahead` (1.3, default 0); same `Iter` contract as `Iterator`, but `next` runs on the thread pool and JS receives an `AsyncIterableIterator<Item>` (`for await`, `Readable.from`, `ReadableStream.from`). Calls are serialized; `return()` ends the iteration (`throw()`: below, 1.12); `deinit` runs on the JS thread (from 1.3), once the iteration is over - `return()` (a `break`), the end, an error, a `throw()` that ends it - and no step is in flight (a step in flight at `return()`: when it finishes), or when the object is collected if it never ends (from 1.15; before, only on collection). Items already read ahead are still handed out after the end; later calls answer `{ done: true }`. With `read_ahead = n` the producer runs up to `n` items ahead of the consumer and pauses when the buffer is full. From 1.18 the pool thread that ran a step may wait up to 50 us (spinning) for the next one, so a consumer that asks at once skips the pool's queue (several times the items per second; at most three pool threads wait at a time (two before 1.21), a thread goes back to the pool after 128 steps, and a slow consumer turns the wait off; not on WebAssembly) - which thread runs a step is not part of the contract. (1.2; `next` may also wait without a thread, see `napi.Poll` below) |
 | `throw()` on `napi.AsyncIterator` (1.12; stable from 1.13) | `it.throw(value)`: with `pub fn throw(self: *Iter, [Allocator,] thrown) ...` in `Iter` (`thrown` converted on the JS thread, typically `napi.Captured`) a step runs the hook after the requests before it: `?Item` (an item, the iteration goes on; null: the end), an error, or `napi.Outcome(?Item)` (`.threw` rejects with the captured value itself). Without the hook the iteration ends at once (as `return()`) and the promise rejects with the value itself, whatever it is; so does `throw()` on a finished iterator. `return(value)` resolves `{ value, done: true }` (from 1.12; `undefined` before). |
 | `napi.Sink(S)` | Fields `state`, `high_water_mark` (default 1). `S.write(self, [Allocator,] chunk) !void` on the thread pool, optional `close(self, [Allocator]) !void`, `abort(self) void`, `deinit(self) void`. A `WritableStream<Chunk>` in JS; `Writable.fromWeb` for a Node.js stream. (1.3) A write or close in flight when the stream is torn down rejects with the reason of the teardown if it fails or is cut short (from 1.6; before, a write woken by the teardown could reject with its own error, e.g. `Aborted`). |
 | `napi.Duplex(D)` | Fields `state`, `writable_high_water_mark`, `readable_high_water_mark` (default 1). `write` / `close` as for `Sink`, plus `next(self, [Allocator]) !?Out` (`null`: nothing until the next write; after `close`, the end). `{ readable: ReadableStream<Out>; writable: WritableStream<In> }` in JS. A write runs once the output of the last one has been read; an error, abort or cancel on one side ends both, and a write or close cut short by it rejects with its reason (from 1.6). (1.3) |
@@ -370,7 +384,7 @@ URL('./x.browser-worker.mjs', import.meta.url), { type: 'module' })`, then
 instantiates on import. Vite and webpack copy the module and bundle the
 worker, so `import addon from '<package>'` is all it takes; esbuild and
 Rollup (without plugins for these patterns) leave both as they are. For
-them a wasm package also exports (1.15, experimental):
+them a wasm package also exports (1.15, stable from 1.21):
 
 | Export | What |
 | --- | --- |
@@ -383,7 +397,7 @@ and the threaded `load()` takes `worker`, the URL of that bundle
 With the main package `<package>`, the wasm package is
 `<package>-wasm32-wasi` or `<package>-wasm32-wasi-threads`.
 
-**Through the main package** (1.16, experimental). pnpm (and other strict
+**Through the main package** (1.16, stable from 1.21). pnpm (and other strict
 package managers) lets an app import only its own dependencies, and the
 wasm package is a dependency of the main package, not of the app. So the
 main package re-exports it: `<package>/<target>/load`, `/wasm` and
@@ -401,7 +415,7 @@ the file it is in, which for these is inside the main package, where pnpm
 links the wasm package. Tested in a pnpm (isolated) `node_modules` layout,
 in which the apps could not import the wasm packages themselves.
 
-**TypeScript** (1.16, experimental, as the exports). Each export above has
+**TypeScript** (1.16, stable from 1.21, as the exports). Each export above has
 a `types` condition, and each browser entry a `.d.mts` next to it, which
 TypeScript finds with a bundler's module resolution (`"moduleResolution":
 "bundler"`). `load` is `load(options?: LoadOptions): Promise<Addon>`,
@@ -507,7 +521,6 @@ const addon = await load({
 
 | API | Why |
 | --- | --- |
-| A wasm package's `./load`, `./wasm` and `./worker` exports, the threaded browser `load({ worker })` (1.15) | New, for bundlers that copy neither the `.wasm` nor workers (esbuild, Rollup): see [Bundlers](#bundlers). The names may still change. |
 | `AddonOptions.delay_load` | A testing aid: the Windows delay-load path on other platforms. |
 | `HostLookup` / `host_lookup = .scan` | A testing aid for the module-scan fallback. |
 | `napi.sys` / the `napi-sys` module (raw Node-API declarations, `sig`, `bindHost`, `hostSource`, `isAvailable`); `napi.c` is the 1.0 alias | Mirrors the C API; grows with it, and signatures may gain precision (e.g. optional pointers). An addon built with napi-zig must not call `napi_set_instance_data` (napi-zig's per-env state lives there; use `napi.InstanceData(T)`). |
@@ -516,7 +529,7 @@ const addon = await load({
 | `napi.convert` (`canConvert`, `problem`, `isSupported`, ...) | Introspection helpers used by the framework itself. |
 | `napiAbandon(self, env)` hook | Resource release for arguments of aborted calls and (1.13) for results of `napi.Async` tasks that a signal aborted before they were converted. |
 | Programmatic CLI API (`import { build } from '@hunghg255/napi-zig-cli'`) | Provided for build scripts; option names may be refined. |
-| `napi-zig new --wasm`, `--threads`, `--targets <list>`, `--no-ci`, `--package-manager <pm>` (1.19) | New: starting points for a project - the initial `napi.targets` (validated; the workflow's test matrix follows them), the WebAssembly targets with emnapi as development dependencies, `build:wasm` and `demo` scripts, `test/wasm.test.mjs` and a browser demo (`demo/`, served by `demo/serve.mjs`), no workflow, and the package manager the workflow and the printed steps use (`npm`, `pnpm`, `yarn`, `bun`). The default (no flag) generates what 1.18 did. The files generated and the flags' names may still change. Also `newProject({ targets, wasm, threads, ci, packageManager })` in the programmatic API. |
+| `napi-zig new --wasm`, `--threads`, `--targets <list>`, `--no-ci`, `--package-manager <pm>` (1.19) | New: starting points for a project - the initial `napi.targets` (validated; the workflow's test matrix follows them), the WebAssembly targets with emnapi as development dependencies, `build:wasm` and `demo` scripts, `test/wasm.test.mjs` and a browser demo (`demo/`, served by `demo/serve.mjs`), no workflow, and the package manager the workflow and the printed steps use (`npm`, `pnpm`, `yarn`, `bun`). The default (no flag) generates what 1.18 did, apart from the workflow's changes since. The files generated and the flags' names may still change. Also `newProject({ targets, wasm, threads, ci, packageManager })` in the programmatic API. From 1.21 the generated workflow tests on Node.js 22 and 24 (not 20), builds and publishes with Node.js 24, publishes with npm trusted publishing (OIDC: each package must trust the workflow on npmjs.com; an `NPM_TOKEN` secret still works for the others), installs Corepack from npm for Yarn, and uses the current major versions of the actions. |
 | `napi-zig build --watch`, `--run <cmd>` (1.18) | New: rebuilds the host platform (or each `--target`) on changes through `zig build --watch`, writing the same files as `napi-zig build`, and reruns `--run` after each build that changed them; falls back to watching the project's own files with `fs.watch` where Zig's watcher cannot run (`NAPI_ZIG_WATCH=node` forces that). The status lines, the fallback and which options combine with `--watch` may change. From 1.20 it also notices changes Zig's watcher missed (restarting it), stops when an IPC parent disconnects, and CI runs it on Windows too. Also `watch(options)` in the programmatic API. |
 | `darwin-universal` target id | The file format is standard; the loader lookup order may change. |
 | Target ids `linux-arm-gnueabihf`, `linux-riscv64-gnu`, `win32-ia32`, `freebsd-x64`, `android-arm64` (1.14) | New. `android-arm64` needs the Android NDK (`ANDROID_NDK_HOME`). CI runs the example suites as `arm-linux-gnueabihf` (under QEMU) and `x86-windows-gnu` binaries; the riscv64, FreeBSD and Android builds are only cross-compiled, not run. |

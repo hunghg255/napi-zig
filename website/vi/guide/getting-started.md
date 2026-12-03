@@ -30,7 +30,7 @@ target.
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon
 cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.20.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.21.0
 npm install
 ```
 
@@ -219,10 +219,17 @@ npx napi-zig publish            # gói nền tảng trước, gói chính sau c�
 
 `npm run release` làm cả ba bước. Thực tế bạn để CI làm: workflow
 `.github/workflows/ci.yml` được sinh sẵn build mọi target trên một runner
-Linux, test binary trên Linux, macOS, Windows với Node.js 20, 22 và 24, và
-publish khi bạn push tag `v*` (cần một npm access token có quyền publish,
-loại granular access token, trong secret `NPM_TOKEN` của repo; publish kèm
-`--provenance`).
+Linux, test binary trên Linux, macOS, Windows với Node.js 22 và 24, và
+publish khi bạn push tag `v*`, kèm `--provenance`. Workflow publish bằng
+npm trusted publishing (OIDC), nên không cần lưu token nào: trên
+npmjs.com, mọi gói - gói chính và từng gói `<name>-<target>` - phải tin
+workflow `ci.yml` của repo, có cho phép "npm publish" (hoặc, với npm 11.15
+trở lên,
+`npm trust github <package> --repo <owner>/<repo> --file ci.yml --allow-publish`). Gói phải có trên npm rồi mới tin được một workflow, nên
+phiên bản đầu tiên của mỗi gói cần publish cách khác: `npx napi-zig
+publish` từ máy bạn, hoặc một granular access token trong secret
+`NPM_TOKEN` của repo, mà job dùng cho gói nào chưa tin workflow. Xem
+[CI](/guide/cli#ci) (tiếng Anh).
 
 ```sh
 npm version patch          # script "version" của nó, napi-zig version, giữ npm/ cùng phiên bản
@@ -244,7 +251,7 @@ CLI chỉ điều khiển `zig build`. Để thêm addon vào một project Zig 
 fetch package rồi gọi `addAddon` trong `build.zig`:
 
 ```sh
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.20.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.21.0
 ```
 
 ```zig
