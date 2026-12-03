@@ -106,7 +106,7 @@ xem [docs/API.md](docs/API.md#supported-versions)).
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon
 cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.22.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.23.0
 npm install
 npm run build        # -> my-addon.<platform>.node + index.d.ts
 npm test
@@ -122,7 +122,7 @@ nghiệm; xem [cli/README.md](cli/README.md#starting-points)).
 ### Tự cấu hình
 
 ```sh
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.22.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.23.0
 ```
 
 `build.zig`:
@@ -1256,14 +1256,15 @@ và bản trình duyệt của gói wasm. Lịch sử thay đổi:
 
 ## Lộ trình
 
-Chưa phát hành (1.23), từ việc port `@napi-rs/image`: enum dạng số
+1.23, từ việc port `@napi-rs/image`: enum dạng số
 (`napi_enum = .numeric`), `napi.Result` / `napi.JsError` (reject với message
 và code tuỳ chọn), `napi.TypedArrayAny`, `Addon.addCpuVariant` cho dispatch
 theo CPU lúc chạy (đều thử nghiệm); tài liệu cho `napi_task_owned` và ghi chú
 về toolchain Zig; giữ dãy gạch dưới đầu tên; `napi-zig build` giữ `.d.ts` viết
 tay; typegen dùng chính module của addon (import C qua `addTranslateC`, include
 path, macro); `link_libc` mặc định "khi cần" trên Windows; chuyển đổi thất bại
-giữa chừng giải phóng phần chưa chuyển.
+giữa chừng giải phóng phần chưa chuyển; WASI của loader trình duyệt trả
+`EBADF` cho `fd_prestat_get`.
 
 1.22: `napi-zig build --watch` / `--run` lên mức ổn định; dưới Bun, async
 iterator và stream dùng lại cài đặt lane của 1.20 (tối đa hai thread pool chờ,
@@ -1556,7 +1557,7 @@ Quick start:
 
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon && cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.22.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.23.0
 npm install && npm run build && npm test
 ```
 
@@ -1660,7 +1661,7 @@ are copies (written back when the call returns), Node-API errors name only
 the status, and each load is a separate instance (see
 [docs/API.md](docs/API.md#webassembly)).
 
-**Roadmap.** Unreleased (1.23), from porting `@napi-rs/image`: numeric
+**Roadmap.** Done in 1.23, from porting `@napi-rs/image`: numeric
 enums, `napi.Result` / `napi.JsError`, `napi.TypedArrayAny` and
 `Addon.addCpuVariant` (all experimental); `napi_task_owned` documented
 for an addon's own types; Zig toolchain notes; a run of leading
@@ -1668,7 +1669,8 @@ underscores kept in names (`__napiBindingTarget`); `napi-zig build`
 keeps a hand-written `index.d.ts`; the declarations generated from the
 addon's own module (C imports, include paths, macros); `link_libc` "as
 needed" by default on Windows; a conversion that fails part way releases
-what it had not converted.
+what it had not converted; the browser loaders' WASI answers
+`fd_prestat_get` with `EBADF`.
 
 Done in 1.22: `napi-zig build --watch` / `--run` are
 stable; under Bun, async iterators and streams go back to 1.20's lane

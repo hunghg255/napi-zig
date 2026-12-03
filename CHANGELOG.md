@@ -5,7 +5,7 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
-## [Unreleased]
+## [1.23.0]
 
 What porting `@napi-rs/image` to napi-zig asked for.
 
@@ -69,6 +69,11 @@ What porting `@napi-rs/image` to napi-zig asked for.
   still links none; `.link_libc = false` still forbids it.
 
 ### Fixed
+
+- The browser loaders' WASI answers `fd_prestat_get` with `EBADF`
+  (no preopened directories) instead of `ENOSYS`. wasi-libc scans the
+  preopens at startup and exits with code 71 on any other answer, so a
+  module linking libc with its preopen code failed to load in browsers.
 
 - **Typegen sees what was added to `addon.module`.** The declarations
   were generated from a copy of the addon's module made in `addAddon`,

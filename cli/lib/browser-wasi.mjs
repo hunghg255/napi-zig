@@ -80,6 +80,10 @@ export function createBrowserWasi(options = {}) {
     },
     fd_close: (fd) => (fd <= 2 ? SUCCESS : EBADF),
     fd_fdstat_get: (fd) => (fd <= 2 ? ENOSYS : EBADF),
+    // No preopened directories. wasi-libc scans preopens at startup and
+    // stops at EBADF; any other answer makes it exit with code 71.
+    fd_prestat_get: () => EBADF,
+    fd_prestat_dir_name: () => EBADF,
     sched_yield: () => SUCCESS,
     proc_exit(code) {
       flush(1, true)
