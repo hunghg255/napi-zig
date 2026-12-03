@@ -106,7 +106,7 @@ xem [docs/API.md](docs/API.md#supported-versions)).
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon
 cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.21.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.22.0
 npm install
 npm run build        # -> my-addon.<platform>.node + index.d.ts
 npm test
@@ -122,7 +122,7 @@ nghiệm; xem [cli/README.md](cli/README.md#starting-points)).
 ### Tự cấu hình
 
 ```sh
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.21.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.22.0
 ```
 
 `build.zig`:
@@ -1205,6 +1205,12 @@ và bản trình duyệt của gói wasm. Lịch sử thay đổi:
 
 ## Lộ trình
 
+1.22: `napi-zig build --watch` / `--run` lên mức ổn định; dưới Bun, async
+iterator và stream dùng lại cài đặt lane của 1.20 (tối đa hai thread pool chờ,
+không park) để I/O khác lấy lại lượt - `fs.stat` cạnh `doubler` x4 về lại mức
+1.20, đổi lại phần item tăng thêm của 1.21 ở đó; Node.js và Deno giữ nguyên
+1.21.
+
 1.21: nhiều stream nhanh chạy cùng lúc giữ được tốc độ trong khi vẫn nhường
 lượt cho event loop - thread pool có kết quả đang chờ lượt giữ bước của nó
 thay vì trả về pool (Node.js: `rangeStream` x4 133k item/s so với 112k ở 1.20,
@@ -1477,7 +1483,7 @@ Quick start:
 
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon && cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.21.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.22.0
 npm install && npm run build && npm test
 ```
 
@@ -1581,7 +1587,13 @@ are copies (written back when the call returns), Node-API errors name only
 the status, and each load is a separate instance (see
 [docs/API.md](docs/API.md#webassembly)).
 
-**Roadmap.** Done in 1.21: several fast streams at once keep their
+**Roadmap.** Done in 1.22: `napi-zig build --watch` / `--run` are
+stable; under Bun, async iterators and streams go back to 1.20's lane
+settings (at most two waiting pool threads, no parking) so other I/O gets
+its calls back - `fs.stat` next to `doubler` x4 is back at the 1.20 level,
+for the items 1.21 had gained there; Node.js and Deno keep 1.21's.
+
+Done in 1.21: several fast streams at once keep their
 speed while the event loop gets its turns - a pool thread whose result
 waits for a turn keeps its lane instead of going back to the pool (Node.js:
 `rangeStream` x4 133k items/s against 112k in 1.20, with 5.9k `fs.stat`
