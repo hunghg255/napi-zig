@@ -204,6 +204,68 @@ pub fn blobSize(blob: napi.External(Blob)) u32 {
     return @intCast(blob.ptr.bytes.len);
 }
 
+// --- rejections with a message and a code (1.23) -------------------------------------
+
+fn parseWork(arena: std.mem.Allocator, text: []const u8) napi.Result(u32) {
+    const n = std.fmt.parseInt(u32, text, 10) catch |err|
+        return .failPrint(arena, "GenericFailure", "Parse '{s}' failed: {s}", .{ text, @errorName(err) });
+    if (n == 0) return .{ .err = .{ .kind = .range_error, .code = "ERR_ZERO", .message = "zero is not allowed" } };
+    return .{ .ok = n };
+}
+
+/// Rejects as napi-rs's `Error::new(Status::GenericFailure, msg)` would:
+/// an `Error` with that message and `code`.
+pub fn parseAsync(text: []const u8) napi.Async(napi.Result(u32)) {
+    return .spawn(parseWork, .{text});
+}
+
+/// The same, synchronous: `.err` is thrown.
+pub fn parseSync(alloc: std.mem.Allocator, text: []const u8) napi.Result(u32) {
+    return parseWork(alloc, text);
+}
+
+/// A work function that may fail with a Zig error, too.
+fn maybeFailWork(abrupt: bool) !napi.Result(void) {
+    if (abrupt) return error.Unlucky;
+    return .fail(null, "no code here");
+}
+
+pub fn maybeFail(abrupt: bool) napi.Async(napi.Result(void)) {
+    return .spawn(maybeFailWork, .{abrupt});
+}
+
+/// A result whose conversion fails halfway: `n` is not a safe integer
+/// (a `RangeError`), and the blobs after it were never converted - napi-zig
+/// releases them (1.23; they leaked before).
+pub const HalfConverted = struct {
+    first: napi.External(Blob),
+    n: u64,
+    rest: [2]napi.External(Blob),
+    tail: ?napi.External(Blob),
+};
+
+fn halfConvertedWork(n: u64) !HalfConverted {
+    return .{ .first = try makeBlob(1), .n = n, .rest = .{ try makeBlob(2), try makeBlob(3) }, .tail = try makeBlob(4) };
+}
+
+pub fn halfConverted(n: u64) napi.Async(HalfConverted) {
+    return .spawn(halfConvertedWork, .{n});
+}
+
+/// The same with a failing element in a slice.
+fn halfConvertedListWork(arena: std.mem.Allocator) ![]const napi.Result(napi.External(Blob)) {
+    const list = try arena.alloc(napi.Result(napi.External(Blob)), 4);
+    list[0] = .{ .ok = try makeBlob(1) };
+    list[1] = .fail("GenericFailure", "element 1 failed");
+    list[2] = .{ .ok = try makeBlob(2) };
+    list[3] = .{ .ok = try makeBlob(3) };
+    return list;
+}
+
+pub fn halfConvertedList() napi.Async([]const napi.Result(napi.External(Blob))) {
+    return .spawn(halfConvertedListWork, .{});
+}
+
 // --- promises ------------------------------------------------------------------
 
 /// A promise settled by hand.

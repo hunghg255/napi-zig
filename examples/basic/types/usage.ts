@@ -21,6 +21,13 @@ const labelled: Point = addon.midpoint(point, { x: 3, y: 4, label: 'b' })
 const rect: Rect = { topLeft: point, bottomRight: labelled }
 export const area: number = addon.rectArea({ ...rect, fillColor: 'green' })
 export const color: Color = addon.nextColor('red')
+// Numeric enums (1.23): a value of the enum, or its number.
+export const filter: addon.Filter = addon.sharperFilter(addon.Filter.Nearest)
+export const filterName: string = addon.filterName(addon.Filter.Lanczos3) + addon.resizeFilter({ width: 1, filter: addon.Filter.Triangle })
+// @ts-expect-error a numeric enum takes no string
+addon.filterName('Nearest')
+export const status: number = addon.statusCode(addon.Status.not_found)
+export const target: string = addon.__napiBindingTarget()
 export const shape: Shape = addon.unitSquare()
 export const shapeArea: number = addon.shapeArea({ type: 'circle', value: 2 }) + addon.shapeArea({ type: 'empty' })
 // Nested input (1.13: errors name the failing path).

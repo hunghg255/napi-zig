@@ -360,6 +360,11 @@ pub const Task = struct {
         } else if (status != .ok)
             .{ .rejected = env.createZigError(error.AsyncWorkCancelled) catch null }
         else
+            // (A result that fails to convert is not discarded here: the
+            // conversion consumes it either way, releasing what it did not
+            // hand to JS - the rest of a struct, tuple, array or slice, a
+            // class instance or iterator not yet wrapped (1.23) - and a
+            // `toNapi` hook of your own must do the same.)
             task.vtable.settle(task, env) catch |err| .{
                 .rejected = env.takeException() orelse (env.createZigError(err) catch null),
             };

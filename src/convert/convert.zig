@@ -172,6 +172,66 @@ pub fn unionLayout(comptime T: type) UnionLayout {
     }
 }
 
+/// Whether `T` is a numeric enum: `pub const napi_enum = .numeric;` in a
+/// Zig enum (1.23). It crosses as its number (`@intFromEnum`), an exported
+/// one is a JS object of its values (`export declare enum` in the
+/// `.d.ts`), and a number that names no value is refused with napi-rs's
+/// `InvalidArg` error. `.string` (the default) keeps the string union.
+pub fn isNumericEnum(comptime T: type) bool {
+    comptime {
+        if (@typeInfo(T) != .@"enum" or !@hasDecl(T, "napi_enum")) return false;
+        const mode = T.napi_enum;
+        if (@typeInfo(@TypeOf(mode)) != .enum_literal or (mode != .numeric and mode != .string)) {
+            @compileError("napi: " ++ @typeName(T) ++ ".napi_enum must be .numeric or .string");
+        }
+        if (mode == .string) return false;
+        for (@typeInfo(T).@"enum".field_names, @typeInfo(T).@"enum".field_values) |name, value| {
+            if (value > max_safe_integer or value < -max_safe_integer) {
+                @compileError("napi: " ++ @typeName(T) ++ "." ++ name ++ " is not a safe integer, so it cannot be a value of a numeric enum (napi_enum = .numeric)");
+            }
+        }
+        return true;
+    }
+}
+
+/// A number as JS would print it: `3`, `1.5`, `NaN`, `-Infinity`.
+fn printJsNumber(buf: []u8, number: f64) []const u8 {
+    if (std.math.isNan(number)) return "NaN";
+    if (std.math.isInf(number)) return if (number > 0) "Infinity" else "-Infinity";
+    if (number == @trunc(number) and @abs(number) < 1e21) {
+        return std.fmt.bufPrint(buf, "{d}", .{@as(i128, @intFromFloat(number))}) catch "?";
+    }
+    return std.fmt.bufPrint(buf, "{d}", .{number}) catch "?";
+}
+
+/// A numeric enum from a JS number. Not a number: `TypeError` (as any
+/// number); a number that is not one of the values (of a non-exhaustive
+/// enum: not an integer of its tag type): an `Error` with code `InvalidArg`
+/// and napi-rs's message, "value `5` does not match any variant of enum
+/// `Color`".
+fn numericEnumFromJs(comptime T: type, env: Env, value: c.napi_value) Error!T {
+    const e = @typeInfo(T).@"enum";
+    var number: f64 = 0;
+    if (c.napi_get_value_double(env.raw, value, &number) != .ok) return mismatch(env, value, "number");
+    if (e.mode == .nonexhaustive) {
+        const Tag = e.tag_type;
+        const low: f64 = @floatFromInt(@max(std.math.minInt(Tag), -max_safe_integer));
+        const high: f64 = @floatFromInt(@min(std.math.maxInt(Tag), max_safe_integer));
+        if (number == @trunc(number) and number >= low and number <= high) {
+            return @fromBackingInt(@as(Tag, @intFromFloat(number)));
+        }
+    } else {
+        inline for (e.field_values) |v| {
+            if (number == @as(f64, @floatFromInt(v))) return @enumFromInt(v);
+        }
+    }
+    var num_buf: [64]u8 = undefined;
+    var buf: [256]u8 = undefined;
+    const msg = std.fmt.bufPrintSentinel(&buf, "value `{s}` does not match any variant of enum `{s}`", .{ printJsNumber(&num_buf, number), comptime shortName(T) }, 0) catch
+        "value does not match any variant of enum";
+    return env.throwMessage(.@"error", "InvalidArg", msg);
+}
+
 /// Whether `T` can cross the JS boundary. Used to decide which struct fields
 /// of a class are exposed as properties.
 pub fn isSupported(comptime T: type) bool {
@@ -529,6 +589,7 @@ pub fn fromJs(comptime T: type, env: Env, value: c.napi_value, arena: Allocator)
             return out;
         },
         .@"enum" => |e| {
+            if (comptime isNumericEnum(T)) return numericEnumFromJs(T, env, value);
             if (e.mode == .nonexhaustive) {
                 // A non-exhaustive enum also takes its unnamed values, as
                 // numbers (1.12.1).
@@ -636,11 +697,15 @@ fn objectFromJsAs(comptime T: type, comptime label: []const u8, env: Env, value:
 /// Sets the fields of the plain struct `value` as properties of `object`:
 /// assignments, or one `napi_define_properties` when `napi_members` gives
 /// a field other attributes.
+/// Sets the fields of `value` on `object`. Like `toJs`, it consumes
+/// `value`: when a field fails to convert, the fields after it, which were
+/// not converted, are released (`discard`, 1.23).
 fn setObjectFields(env: Env, object: c.napi_value, value: anytype) Error!void {
     const T = @TypeOf(value);
     const s = @typeInfo(T).@"struct";
     if (comptime !hasObjectAttributes(T)) {
-        inline for (s.field_names) |name| {
+        inline for (s.field_names, 0..) |name, i| {
+            errdefer discardFieldsFrom(env, value, i + 1);
             const prop = try toJs(env, @field(value, name));
             try env.check(c.napi_set_named_property(env.raw, object, comptime objectField(T, name).js_name.ptr, prop));
         }
@@ -648,10 +713,22 @@ fn setObjectFields(env: Env, object: c.napi_value, value: anytype) Error!void {
     }
     var descs: [s.field_names.len]c.napi_property_descriptor = undefined;
     inline for (s.field_names, 0..) |name, i| {
+        errdefer discardFieldsFrom(env, value, i + 1);
         const field = comptime objectField(T, name);
         descs[i] = .{ .utf8name = field.js_name.ptr, .value = try toJs(env, @field(value, name)), .attributes = field.attributes };
     }
     try env.check(c.napi_define_properties(env.raw, object, descs.len, &descs));
+}
+
+/// Releases the fields of a struct or tuple from index `start` on: those
+/// a failed conversion never reached (1.23).
+fn discardFieldsFrom(env: Env, value: anytype, comptime start: usize) void {
+    const T = @TypeOf(value);
+    if (comptime isPlainData(T)) return;
+    const s = @typeInfo(T).@"struct";
+    inline for (s.field_names, s.field_attrs, 0..) |name, attrs, i| {
+        if (i >= start and !attrs.@"comptime") discard(env, @field(value, name));
+    }
 }
 
 /// How many elements of a large array are converted inside one handle
@@ -926,6 +1003,7 @@ pub fn toJs(env: Env, value: anytype) Error!c.napi_value {
         },
         .array => return sliceToJs(env, &value),
         .@"enum" => |e| {
+            if (comptime isNumericEnum(T)) return toJs(env, if (e.mode == .nonexhaustive) @backingInt(value) else @intFromEnum(value));
             // An unnamed value of a non-exhaustive enum is its number.
             if (e.mode == .nonexhaustive) {
                 if (std.enums.tagName(T, value)) |name| return env.createString(name);
@@ -936,18 +1014,22 @@ pub fn toJs(env: Env, value: anytype) Error!c.napi_value {
         .@"union" => |u| {
             if (u.tag_type == null) @compileError("napi: untagged union '" ++ @typeName(T) ++ "' cannot be converted; use union(enum)");
             const layout = comptime unionLayout(T);
-            result = try env.createObject();
+            // (A failure before the payload is converted releases it: a
+            // conversion consumes its value either way, 1.23.)
+            errdefer if (result == null) discard(env, value);
+            const object = try env.createObject();
             const tag = try env.createString(@tagName(value));
-            try env.check(c.napi_set_named_property(env.raw, result, layout.tag.ptr, tag));
+            try env.check(c.napi_set_named_property(env.raw, object, layout.tag.ptr, tag));
+            result = object;
             switch (value) {
                 inline else => |payload| {
                     if (@TypeOf(payload) == void) {
                         // (no payload)
                     } else if (layout.flatten) {
-                        try setObjectFields(env, result, payload);
+                        try setObjectFields(env, object, payload);
                     } else {
                         const js_payload = try toJs(env, payload);
-                        try env.check(c.napi_set_named_property(env.raw, result, "value", js_payload));
+                        try env.check(c.napi_set_named_property(env.raw, object, "value", js_payload));
                     }
                 },
             }
@@ -956,14 +1038,22 @@ pub fn toJs(env: Env, value: anytype) Error!c.napi_value {
             .hooked => @compileError("napi: '" ++ @typeName(T) ++ "' declares fromNapi but not toNapi, so it cannot be returned"),
             .class => return class.Class(T).wrapNew(env, value),
             .tuple => {
-                result = try env.createArray(s.field_types.len);
+                result = env.createArray(s.field_types.len) catch |err| {
+                    discard(env, value);
+                    return err;
+                };
                 inline for (0..s.field_types.len) |i| {
+                    // (What was not converted yet is released, 1.23.)
+                    errdefer discardFieldsFrom(env, value, i + 1);
                     const element = try toJs(env, value[i]);
                     try env.check(c.napi_set_element(env.raw, result, i, element));
                 }
             },
             .object => {
-                result = try env.createObject();
+                result = env.createObject() catch |err| {
+                    discard(env, value);
+                    return err;
+                };
                 try setObjectFields(env, result, value);
             },
         },
@@ -976,6 +1066,11 @@ pub fn toJs(env: Env, value: anytype) Error!c.napi_value {
 }
 
 fn sliceToJs(env: Env, slice: anytype) Error!c.napi_value {
+    // The elements not converted when one fails are released (1.23).
+    var next: usize = 0;
+    errdefer if (comptime !isPlainData(std.meta.Elem(@TypeOf(slice)))) {
+        for (slice[next..]) |item| discard(env, item);
+    };
     const result = try env.createArray(slice.len);
     // Each element's handle is only needed until it is stored in the
     // array: a long slice is converted in chunks, each in a handle scope
@@ -988,6 +1083,7 @@ fn sliceToJs(env: Env, slice: anytype) Error!c.napi_value {
         const scope: ?HandleScope = if (chunked) try HandleScope.open(env) else null;
         defer if (scope) |s| s.close(env);
         for (slice[start..end], start..) |item, i| {
+            next = i + 1;
             const element = try toJs(env, item);
             try env.check(c.napi_set_element(env.raw, result, @intCast(i), element));
         }

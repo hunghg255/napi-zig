@@ -171,3 +171,8 @@ export const sendHere = (): void => mailbox.sendHere('c')
 export const readHere = (): string | null => mailbox.readHere()
 // @ts-expect-error a mailbox carries strings
 mailbox.send(1)
+
+// napi.Result (1.23): typed as the value.
+export const parsed: Promise<number> = addon.parseAsync('42')
+export const parsedNow: number = addon.parseSync('42')
+export const nothing: Promise<void> = addon.maybeFail(false)

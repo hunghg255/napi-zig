@@ -79,7 +79,10 @@ pub fn Iterator(comptime Iter: type) type {
         }
 
         pub fn toNapi(self: Self, env: Env) Error!c.napi_value {
-            const box = try config.allocator.create(Box);
+            const box = config.allocator.create(Box) catch |err| {
+                self.napiAbandon(env);
+                return err;
+            };
             box.* = .{ .state = self.state };
             errdefer if (box.holds == 0) destroy(box) else releaseState(box);
 
