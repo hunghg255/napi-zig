@@ -67,6 +67,37 @@ describe('binary data', () => {
   })
 })
 
+describe('napi.TypedArrayAny (1.23)', () => {
+  test('takes a typed array of any kind', () => {
+    assert.equal(addon.describeTypedArray(new Uint8Array(3)), 'Uint8Array 3 3')
+    assert.equal(addon.describeTypedArray(Buffer.alloc(2)), 'Uint8Array 2 2')
+    assert.equal(addon.describeTypedArray(new Uint8ClampedArray(1)), 'Uint8ClampedArray 1 1')
+    assert.equal(addon.describeTypedArray(new Float64Array(4).subarray(1)), 'Float64Array 3 24')
+    assert.equal(addon.describeTypedArray(new BigInt64Array(2)), 'BigInt64Array 2 16')
+    assert.throws(() => addon.describeTypedArray(new ArrayBuffer(4)), { name: 'TypeError', message: 'expected a typed array' })
+    assert.throws(() => addon.describeTypedArray(new DataView(new ArrayBuffer(4))), TypeError)
+    assert.throws(() => addon.describeTypedArray([1, 2]), TypeError)
+  })
+
+  test('slice(T) gives the elements of the right kind, in place', () => {
+    const floats = new Float32Array([1, 2.5])
+    addon.doubleInPlace(floats)
+    assert.deepEqual([...floats], [2, 5])
+    const ints = new Int32Array([3, -4])
+    addon.doubleInPlace(ints)
+    assert.deepEqual([...ints], [6, -8])
+    assert.throws(() => addon.doubleInPlace(new Uint16Array(1)), { code: 'UnsupportedArray' })
+  })
+
+  test('Either<string, Uint8Array> without raw calls', () => {
+    assert.equal(addon.byteLengthOf('héllo'), 6)
+    assert.equal(addon.byteLengthOf(new Uint8Array(5)), 5)
+    assert.equal(addon.byteLengthOf(Buffer.from('abc')), 3)
+    assert.throws(() => addon.byteLengthOf(new Float32Array(1)), { name: 'TypeError', message: 'expected a string or a Uint8Array, got a Float32Array' })
+    assert.throws(() => addon.byteLengthOf(1), { name: 'TypeError', message: 'expected a typed array' })
+  })
+})
+
 describe('zero-copy buffers', () => {
   test('OwnedBuffer hands memory to JS', () => {
     const buf = addon.zeroCopyBuffer(1024, 7)

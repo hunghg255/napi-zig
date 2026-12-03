@@ -32,8 +32,15 @@ pub const AddonOptions = struct {
     /// Always the case on Windows (see `HostBinding.import`); elsewhere a
     /// testing aid that runs the Windows code path on any platform.
     delay_load: bool = false,
-    /// Defaults to true everywhere except Windows. Threads created by an
+    /// Defaults to true everywhere except Windows (and threaded wasm,
+    /// which has no libc: always false there). Threads created by an
     /// addon must be libc threads to coexist with Node.js.
+    /// On Windows, where napi-zig itself needs no libc, the default leaves
+    /// it to the addon (1.23): libc is linked when a module or library of
+    /// the addon links it - a static library of C code built with
+    /// `.link_libc = true`, say - and not otherwise; before, the default
+    /// was `false`, which made such a build fail until the addon set
+    /// `.link_libc = true` itself. `false` still forbids it.
     link_libc: ?bool = null,
     /// Threaded WebAssembly only (shared memory must declare its bounds):
     /// initial and maximum memory size in bytes, multiples of 64 KiB.
@@ -124,12 +131,12 @@ pub fn addAddonFrom(b: *std.Build, napi_builder: *std.Build, options: AddonOptio
     // uses `std.Thread` over wasi-threads, which Zig implements itself -
     // the bundled wasi-libc only has pthread stubs, so libc must stay out.
     const wasm_threads = is_wasm and std.Target.wasm.featureSetHas(options.target.result.cpu.features, .atomics);
-    const link_libc = if (wasm_threads)
+    const link_libc: ?bool = if (wasm_threads)
         false
     else if (dynamic_host and os != .windows)
         true // dlsym, used for dynamic binding, comes from libc
     else
-        options.link_libc orelse (os != .windows);
+        options.link_libc orelse if (os == .windows) null else true;
     const strip = options.strip orelse (options.optimize == .fast or options.optimize == .small);
 
     // `module` is the addon's own root file. It normally is the root of the
@@ -214,13 +221,12 @@ pub fn addAddonFrom(b: *std.Build, napi_builder: *std.Build, options: AddonOptio
         // depend on it, and the root file need not compile for the host -
         // by compiling an object file that only contains the model (see
         // src/typegen/embed.zig). Nothing is linked or run for the target.
+        // It imports the addon's own module (1.23; before, a copy made
+        // here, without what was added to `addon.module` afterwards - a
+        // `b.addTranslateC` import, include paths, C macros - so such an
+        // addon failed to generate its declarations): embed.zig, as the
+        // root, puts `napi` into typegen mode.
         const typegen_napi = createNapiModule(b, napi_builder, .{ .typegen = true, .napi_version = options.napi_version });
-        const model_addon = b.createModule(.{
-            .root_source_file = options.root_source_file,
-            .imports = options.imports,
-        });
-        model_addon.addImport("napi", typegen_napi);
-        model_addon.addImport("napi-sys", typegen_napi.import_table.get("napi-sys").?);
         const model = b.addObject(.{
             .name = b.fmt("{s}-types", .{options.name}),
             // Zig 0.17.1's own x86_64 backend emits part of a large constant
@@ -235,8 +241,8 @@ pub fn addAddonFrom(b: *std.Build, napi_builder: *std.Build, options: AddonOptio
                 .single_threaded = if (is_wasm) true else null,
                 .link_libc = link_libc,
                 .imports = &.{
-                    .{ .name = "napi", .module = typegen_napi },
-                    .{ .name = "addon", .module = model_addon },
+                    .{ .name = "napi", .module = napi_module },
+                    .{ .name = "addon", .module = module },
                 },
             }),
         });

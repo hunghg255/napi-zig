@@ -73,6 +73,30 @@ pub fn zeroCopyBuffer(len: u32, fill: u8) !napi.OwnedBuffer {
     return .{ .data = data, .allocator = napi.allocator };
 }
 
+/// Any typed array (1.23): its class, length and byte length.
+pub fn describeTypedArray(alloc: std.mem.Allocator, array: napi.TypedArrayAny) ![]const u8 {
+    return std.fmt.allocPrint(alloc, "{s} {d} {d}", .{ @tagName(array.kind), array.len, array.bytes.len });
+}
+
+/// Doubles the elements of a `Float32Array` or `Int32Array` in place.
+pub fn doubleInPlace(array: napi.TypedArrayAny) !void {
+    if (array.slice(f32)) |floats| {
+        for (floats) |*v| v.* *= 2;
+    } else if (array.slice(i32)) |ints| {
+        for (ints) |*v| v.* *%= 2;
+    } else return error.UnsupportedArray;
+}
+
+/// napi-rs's `Either<String, Uint8Array>`: the byte length of a string's
+/// UTF-8 or of a `Uint8Array` (a `Buffer` too), without raw Node-API calls.
+pub fn byteLengthOf(alloc: std.mem.Allocator, input: napi.Typed(napi.Value, "string | Uint8Array")) !usize {
+    const value = input.value;
+    if (try value.typeOf() == .string) return (try value.as([]const u8, alloc)).len;
+    const array = try value.as(napi.TypedArrayAny, alloc);
+    const data = array.slice(u8) orelse return value.env.throw(.type_error, "expected a string or a Uint8Array, got a {s}", .{@tagName(array.kind)});
+    return data.len;
+}
+
 comptime {
     napi.module(@This());
 }

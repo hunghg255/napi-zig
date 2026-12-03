@@ -378,6 +378,31 @@ fn addUnitTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.b
         const check = b.addCheckFile(windows_only.dts_file.?, .{ .expected_matches = case.expected });
         unit_step.dependOn(&check.step);
     }
+    // An addon whose signatures come from C: a translated header and a C
+    // macro, added to `addon.module` after `addAddon`. The declarations are
+    // generated from that very module (1.23).
+    {
+        const with_c = addAddonFrom(b, b, .{
+            .name = "typegen-c",
+            .root_source_file = b.path("tests/typegen_c/lib.zig"),
+            .target = target,
+            .optimize = optimize,
+            .napi = undefined,
+        });
+        const translated = b.addTranslateC(.{ .root_source_file = b.path("tests/typegen_c/answer.h"), .target = target, .optimize = optimize });
+        translated.defineCMacro("ANSWER_BITS", "64");
+        with_c.module.addImport("c", translated.createModule());
+        with_c.module.addIncludePath(b.path("tests/typegen_c"));
+        with_c.module.addCMacro("ANSWER_BITS", "64");
+        with_c.module.addCSourceFile(.{ .file = b.path("tests/typegen_c/answer.c") });
+        const check = b.addCheckFile(with_c.dts_file.?, .{ .expected_matches = &.{
+            "/** The answer, from a C macro of the translated header. */\nexport declare const ANSWER: number\n",
+            "export declare function twice(x: number | bigint): number\n",
+            "export declare function bits(): number\n",
+        } });
+        unit_step.dependOn(&check.step);
+        unit_step.dependOn(&with_c.lib.step);
+    }
     addPeImportChecks(b, unit_step, optimize);
     return unit_step;
 }

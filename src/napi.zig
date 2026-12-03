@@ -36,6 +36,8 @@ pub const Buffer = @import("types/buffer.zig").Buffer;
 pub const ArrayBuffer = @import("types/buffer.zig").ArrayBuffer;
 pub const Bytes = @import("types/buffer.zig").Bytes;
 pub const TypedArray = @import("types/buffer.zig").TypedArray;
+/// A typed array of any element type, borrowed for the call (1.23).
+pub const TypedArrayAny = @import("types/buffer.zig").TypedArrayAny;
 pub const BigInt = @import("types/bigint.zig").BigInt;
 pub const Function = @import("types/js_function.zig").Function;
 pub const OwnedBuffer = @import("types/buffer.zig").OwnedBuffer;
