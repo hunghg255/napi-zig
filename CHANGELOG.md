@@ -5,6 +5,44 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
+## [Unreleased]
+
+### Changed
+
+- **Several fast streams at once keep their speed while the event loop
+  gets its turns.** 1.20's turns cost several busy async iterators and
+  streams up to about a quarter of their items per second under Node.js.
+  Measured, most of that was not the turns' own work but steps falling
+  back to the thread pool's queue, which costs the JS thread several times
+  as much per step: a pool thread whose result waited for the turn gave up
+  its wait (50 us) before the turn was over, and with only two pool
+  threads allowed to wait, the steps of a third and fourth stream all went
+  through the queue. Now a pool thread whose result waits for a turn
+  sleeps until its next step comes (up to 1 ms; the JS thread wakes it
+  as it hands the step over), up to three pool threads wait at a time
+  instead of two (one fewer than the CPUs on smaller machines; while three
+  wait they give their CPU to other threads between checks), and the
+  results run for 75 us without a turn instead of 100. Alternating the
+  1.19, 1.20 and new builds in one process (bench/fairness.mjs, medians
+  of 21 and 31 rounds; bench/README.md), items/s and `fs.stat` calls/s
+  next to them under Node.js 22: four `ReadableStream`s 151.4k / 1.7k
+  (1.19) -> 112.5k / 4.0k (1.20) -> 133.2k / 5.9k, two concurrent
+  duplexes 40.5k / 4.8k -> 34.8k / 8.4k -> 47.9k / 9.6k, four write loops
+  69.3k / 4.0k -> 68.8k / 5.9k -> 115.1k / 6.9k, four transforms 39.7k /
+  5.1k -> 37.0k / 7.2k -> 56.9k / 8.4k; four `for await` loops over
+  plain iterators about 1.8x. Single loops keep their speed; one
+  `ReadableStream` stays about 10% behind 1.19 (the turns' own work on
+  the JS thread, for 10k instead of 4.4k `fs.stat` calls/s). Under Bun
+  1.4.5 four transforms trade turns for items (64.9k / 12.8k against
+  51.5k / 18.5k in 1.20 and 50.3k / 17.0k in 1.19); the other cases are
+  mostly within about a tenth of 1.20 on both counts. The price is pool
+  capacity: with three or more streams busy, other pool work (file system
+  calls, `Async` tasks) has one of libuv's four threads to itself instead
+  of two (four concurrent `fs.stat` loops next to the streams still got
+  more calls through than with 1.20); raise `UV_THREADPOOL_SIZE` if a
+  workload needs more. `bench/fairness.mjs` takes `--stat-loops <n>` for
+  that measurement. Natively only, as before.
+
 ## [1.20.0]
 
 ### Added

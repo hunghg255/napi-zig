@@ -348,6 +348,54 @@ noise line under each table). Under Node.js:
   the turn (waiting up to 250 us instead of 50) cost 4 lanes another
   5-14%. The JS-only `WritableStream` loop still leaves
   `fs.stat` no turn at all.
+
+  1.21 takes most of that cost back (ARCHITECTURE.md item 35): a pool
+  thread whose result waits for the turn sleeps until its next step
+  instead of going back to the pool, up to three pool threads wait (they
+  yield their CPU between checks while three do), and the burst is 75 us.
+  The same runs with the 1.19, 1.20 and 1.21 builds (21 rounds; a second
+  run of 31 rounds in parentheses where it was repeated):
+
+  | case | 1.19 | 1.20 | 1.21 |
+  | --- | --- | --- | --- |
+  | `rangeStream` alone | 146.0k | 153.0k | 150.9k |
+  | `rangeStream` x1 | 145.2k / 4.4k (145.6k / 4.4k) | 134.8k / 8.5k (139.1k / 8.8k) | 131.0k / 10.2k (131.3k / 10.0k) |
+  | `rangeStream` x4 | 151.4k / 1.7k (141.8k / 1.6k) | 112.5k / 4.0k (119.2k / 4.2k) | 133.2k / 5.9k (135.7k / 5.9k) |
+  | `range` x4 | 141.2k / 11.0k | 142.3k / 11.3k | 258.8k / 13.7k |
+  | `RangeGen` x4 | 171.8k / 14.6k | 163.8k / 13.6k | 283.5k / 14.8k |
+  | `tally` x1 | 56.0k / 40.3k | 60.8k / 36.0k | 69.6k / 35.1k |
+  | `tally` x4 | 69.3k / 4.0k (105.4k / 4.3k) | 68.8k / 5.9k (84.1k / 6.0k) | 115.1k / 6.9k (140.9k / 7.1k) |
+  | `doubler` x4 | 39.7k / 5.1k (49.5k / 4.8k) | 37.0k / 7.2k (43.1k / 7.0k) | 56.9k / 8.4k (59.2k / 8.0k) |
+  | `echo` x1 | 44.8k / 3.5k (56.3k / 3.5k) | 45.4k / 8.3k (50.7k / 8.0k) | 50.2k / 9.3k (55.7k / 9.2k) |
+  | `echo` x2 | 40.5k / 4.8k (48.8k / 4.7k) | 34.8k / 8.4k (35.0k / 8.2k) | 47.9k / 9.6k (53.4k / 9.7k) |
+
+  Single loops are where they were. A single `ReadableStream` (x1) is the
+  one case that stays about 10% behind 1.19: its cost is the turns' own
+  work on the JS thread (an `fs.stat` callback takes about 30-40 us of it
+  on this VM; per stat call gained it gives up about four items, the same
+  in 1.20 and 1.21), so less of it means fewer turns. Under Bun 1.4.5 (21
+  rounds, 1.19 / 1.20 / 1.21): `rangeStream` x4 214.0k / 6.5k, 178.5k /
+  9.8k, 188.4k / 8.9k; `tally` x4 268.5k / 10.0k, 252.0k / 12.1k, 247.7k /
+  12.7k; `doubler` x4 50.3k / 17.0k, 51.5k / 18.5k, 64.9k / 12.8k; `echo`
+  x1 93.1k / 12.5k, 84.5k / 16.8k, 77.9k / 17.9k; `echo` x2 79.6k / 15.1k,
+  77.2k / 16.7k, 79.5k / 15.7k; single loops within a few percent. So
+  under Bun four transforms trade turns for items (+26% items, `fs.stat`
+  below 1.19's rate): the third spinning thread takes CPU that Bun's own
+  threads want, which the yield only partly gives back (without it,
+  `fs.stat` next to four streams fell to about half under Bun); at a
+  100 us burst every multi-lane case under Bun lost turns this way. With
+  `--stat-loops 4` (four `fs.stat` loops at once, which need the pool's
+  threads; 15 rounds, Node.js) the three waiting threads did not cost the
+  file system calls: next to four `rangeStream`s 6.1k / 15.2k / 21.7k
+  calls/s, four write loops 15.6k / 20.5k / 26.2k, two `echo`s 15.8k /
+  24.1k / 34.5k (1.19 / 1.20 / 1.21), and the loops alone 61.3k / 58.8k /
+  56.5k. What did not pay (same kind of runs): a held thread that sleeps
+  at once instead of spinning first (a fifth fewer items for a single
+  stream), posting the marker at the start of each run (a tenth fewer
+  items for a single stream under Bun), yielding while only two threads
+  wait (5-15% off single loops next to `fs.stat`), and a fourth thread
+  that sleeps rather than spins (`fs.stat` next to four streams fell to
+  2k calls/s with every pool thread taken).
 - **Generator classes** (napi-zig only). A sync generator class
   (`for (new CountGen(1000))`) and `napi.Iterator` (`countTo`) are a tie,
   about 4M items/s under Node.js 22. Until 1.17 `napi.Iterator` was about
