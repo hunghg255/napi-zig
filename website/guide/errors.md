@@ -48,6 +48,38 @@ addon.checkedSqrt(-1) // RangeError: cannot take the square root of -1
 also has `throwValue` (throw any JS value), `throwZigError`,
 `createZigError`, `isExceptionPending` and `takeException`.
 
+## Errors as values: `napi.Result` (1.23, experimental)
+
+Where there is no `napi.Env` to throw with - a [`napi.Async`](/guide/async)
+work function runs on another thread - return a `napi.Result(T)`: `.ok`
+with the value, or `.err` with a `napi.JsError` (a message, an optional
+`code` and a `kind`). From a function it is the value or a throw; from a
+task, the value or a rejection. The `.d.ts` says `T`.
+
+```zig
+fn parseWork(arena: std.mem.Allocator, text: []const u8) napi.Result(u32) {
+    const n = std.fmt.parseInt(u32, text, 10) catch |err|
+        return .failPrint(arena, "GenericFailure", "Parse '{s}' failed: {s}", .{ text, @errorName(err) });
+    if (n == 0) return .{ .err = .{ .kind = .range_error, .code = "ERR_ZERO", .message = "zero is not allowed" } };
+    return .{ .ok = n };
+}
+
+pub fn parseAsync(text: []const u8) napi.Async(napi.Result(u32)) {
+    return napi.Async(napi.Result(u32)).spawn(parseWork, .{text});
+}
+```
+
+```js
+await addon.parseAsync('42')  // 42
+await addon.parseAsync('4x2') // Error: Parse '4x2' failed: InvalidCharacter (code 'GenericFailure')
+await addon.parseAsync('0')   // RangeError: zero is not allowed (code 'ERR_ZERO')
+```
+
+`fail(code, message)` takes a message that outlives the call (a literal);
+`failPrint` formats one into an allocator - in a task, its arena - and
+falls back to the format string if that runs out of memory. A `JsError`
+returned on its own is an `Error` *object*, not a throw.
+
 ## Conversion errors
 
 Arguments that do not convert never reach your function. napi-zig throws a
@@ -128,7 +160,9 @@ addon.mapInts([1], () => { throw new RangeError('mine') }) // RangeError: mine
 ## Errors in async code
 
 - A [`napi.Async`](/guide/async) work function that returns an error
-  rejects the promise with an `Error` whose `code` is the error name.
+  rejects the promise with an `Error` whose `code` is the error name; one
+  that returns a [`napi.Result`](#errors-as-values-napi-result-1-23-experimental)
+  rejects with the message, code and class it chose (1.23).
 - With `pub const napi_async_stack_traces = true;` in the root file, those
   rejections carry the JS stack of the call that started the task. It costs
   a few microseconds per task, so it is off by default.

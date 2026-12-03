@@ -2,6 +2,27 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { addon, collectUntil } from '../load.mjs'
 
+describe('napi_task_owned on a type of the addon (1.23)', () => {
+  test('the task releases what it owns when it resolves or rejects', async () => {
+    const before = addon.liveJobs()
+    assert.equal(await addon.ownedJobAsync('ab', false, null), 97 + 98)
+    await assert.rejects(addon.ownedJobAsync('ab', true, null), { code: 'JobFailed' })
+    assert.equal(addon.liveJobs(), before)
+  })
+
+  test('and when a signal aborts it', async () => {
+    const before = addon.liveJobs()
+    const controller = new AbortController()
+    const promise = addon.ownedJobAsync('abc', false, controller.signal)
+    controller.abort(new Error('stop'))
+    await assert.rejects(promise, { message: 'stop' })
+    // The work may still be running: the task ends, and releases the
+    // job, when it is done.
+    for (let i = 0; i < 200 && addon.liveJobs() !== before; i++) await new Promise((r) => setTimeout(r, 5))
+    assert.equal(addon.liveJobs(), before)
+  })
+})
+
 describe('napi.Result: rejections with a message and a code (1.23)', () => {
   test('a task resolves with .ok', async () => {
     assert.equal(await addon.parseAsync('42'), 42)

@@ -35,6 +35,7 @@ function guideSidebar(prefix = ''): DefaultTheme.SidebarItem[] {
         { text: 'Electron', link: '/guide/electron' },
         { text: 'Bun & Deno', link: '/guide/bun-deno' },
         { text: 'Cross-compiling & the CLI', link: '/guide/cli' },
+        { text: 'Zig toolchain notes', link: '/guide/toolchain' },
       ],
     },
     {

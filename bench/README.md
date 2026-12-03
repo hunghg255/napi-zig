@@ -559,6 +559,30 @@ builds measured alternately in one process (about 3%, CPU time), and
 100k-element arrays in and out were 3-10% faster. `bench` has rows for
 1M-element arrays in and out (`sumArray(1M numbers)`, `makeArray(1M)`).
 
+## Runtime CPU dispatch
+
+`zig build bench-cpu-dispatch` runs `cpu-dispatch.mjs` on the buffer
+example built with `-O ReleaseFast` for the architecture's baseline CPU:
+the dot product of two `Float32Array`s with each build of its kernel the
+CPU runs (`dotWith(level, a, b)`; on x86_64 `baseline`, SSE2, and
+`x86_64_v3`, AVX2), with the one `dot()` picks at run time, and in plain
+JS (docs/API.md, "Runtime CPU dispatch"). Median of 7 rounds, calls per
+second, Node.js 22, linux-x64 (a 4-core Xeon VM at 2.3 GHz with
+AVX2), Zig 0.17.1:
+
+| Elements | JS | `baseline` | `x86_64_v3` | `dot()` |
+| ---: | ---: | ---: | ---: | ---: |
+| 1024 | 1.33M | 6.45M | 7.68M (1.19x) | 7.92M |
+| 65536 | 17.3k | 154.7k | 195.9k (1.27x) | 189.7k |
+| 1M | 962 | 3.0k | 3.1k (1.03x) | 3.1k |
+
+Twice the lanes give about a quarter more where the data is in the
+caches; at 1M elements (8 MB) both builds wait for memory. Picking the
+build costs nothing measurable once `cpuid` has been asked (the example
+asks once: in a VM each `cpuid` traps to the hypervisor, about 40 us,
+which made a first version that asked on every call about 300 times
+slower at 1024 elements).
+
 ## Files
 
 `results/*.json` are the raw runs behind the tables (`--json` output);

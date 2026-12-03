@@ -222,7 +222,7 @@ fn numericEnumFromJs(comptime T: type, env: Env, value: c.napi_value) Error!T {
         }
     } else {
         inline for (e.field_values) |v| {
-            if (number == @as(f64, @floatFromInt(v))) return @enumFromInt(v);
+            if (number == @as(f64, @floatFromInt(v))) return @fromBackingInt(@intCast(v));
         }
     }
     var num_buf: [64]u8 = undefined;
@@ -1003,7 +1003,7 @@ pub fn toJs(env: Env, value: anytype) Error!c.napi_value {
         },
         .array => return sliceToJs(env, &value),
         .@"enum" => |e| {
-            if (comptime isNumericEnum(T)) return toJs(env, if (e.mode == .nonexhaustive) @backingInt(value) else @intFromEnum(value));
+            if (comptime isNumericEnum(T)) return toJs(env, @backingInt(value));
             // An unnamed value of a non-exhaustive enum is its number.
             if (e.mode == .nonexhaustive) {
                 if (std.enums.tagName(T, value)) |name| return env.createString(name);

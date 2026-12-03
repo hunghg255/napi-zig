@@ -30,11 +30,11 @@ generated `.d.ts`).
 | `ClassInstance<T>`, `Reference<T>` | `*T` / `*const T` parameters and results, `napi.Reference(T)` |
 | `#[napi(writable = false)]`, symbol-keyed members | `napi_members` (`.writable`, `.enumerable`, `.configurable`, `.symbol`, `.symbol_for`) |
 | `#[napi] enum` (string enum) | `enum`: a string union |
-| numeric enums (`Kind.Dog === 0`) | no direct equivalent: export a constant object |
+| numeric enums (`Kind.Dog === 0`) | an `enum` with `pub const napi_enum = .numeric;` (1.23, experimental): `export declare enum`, `InvalidArg` for a value that is no variant |
 | structured enums, `#[napi(discriminant = "type2")]` | `union(enum)` with `pub const napi_union = .{ .tag = "type2", .flatten = true }` |
-| `Either<A, B>` | a `napi.Value` you dispatch on, typed with `napi.Typed(napi.Value, "A \| B")` |
+| `Either<A, B>` | a `napi.Value` you dispatch on, typed with `napi.Typed(napi.Value, "A \| B")`; `napi.TypedArrayAny` (1.23) for any typed array |
 | `Option<T>` | `?T` (`T \| null`, also accepts `undefined`) |
-| `Result<T>`, `Error::new(Status::InvalidArg, ..)` | `E!T` (`err.code` = the Zig error name); `env.throw(.type_error, "...", .{})` |
+| `Result<T>`, `Error::new(Status::InvalidArg, ..)` | `E!T` (`err.code` = the Zig error name); `env.throw(.type_error, "...", .{})`; `napi.Result(T)` with a message and code of your choosing, also from an async task (1.23) |
 | `String`, `&str` | `[]const u8` (results from an `Allocator` parameter) |
 | `Vec<T>` | `[]const T` |
 | `HashMap<String, T>` | `napi.Record(T)`; `napi.Map(K, V)` for a JS `Map` |

@@ -59,6 +59,7 @@ pub fn addSteps(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.b
                 .host_binding = variant.binding,
                 .delay_load = variant.delay_load,
             });
+            addExampleObjects(b, name, example);
             const dir = b.fmt("{s}/{s}", .{ variant.dir, name });
             example.installTo(b, if (variant.binding == .import) example_step else dynamic_step, .{ .custom = dir });
             const tests = nodeTests(b, b.fmt("examples/{s}/test", .{name}), example);
@@ -516,6 +517,7 @@ fn addWasm(b: *std.Build, runtime_steps: RuntimeSteps) *std.Build.Step {
             .optimize = .small,
             .napi = undefined,
         });
+        addExampleObjects(b, suite.name, example);
         example.installTo(b, wasm_step, .{ .custom = b.fmt("examples-wasm/{s}", .{suite.name}) });
         // (Resolved by load.mjs, relative to the example.)
         const loader = if (suite.threaded) "../wasm-threads/load.cjs" else "../wasm/load.cjs";
@@ -551,6 +553,17 @@ fn addWasm(b: *std.Build, runtime_steps: RuntimeSteps) *std.Build.Step {
     const bundlers_step = b.step("test-bundlers", "Run the WebAssembly packages through Vite, webpack, Rollup, esbuild and Parcel in headless browsers (needs npm ci in tests/bundlers, playwright)");
     bundlers_step.dependOn(&bundlers_run.step);
     return wasm_test_step;
+}
+
+/// What an example's own build.zig adds to its addon besides the root file:
+/// the buffer example's builds of its kernel for each CPU level (1.23).
+fn addExampleObjects(b: *std.Build, name: []const u8, example: *addon_api.Addon) void {
+    if (!std.mem.eql(u8, name, "buffer")) return;
+    const kernel = b.path("examples/buffer/src/kernel.zig");
+    const t = example.module.resolved_target.?.result;
+    _ = example.addCpuVariant(b, .{ .name = "baseline", .root_source_file = kernel, .cpu = std.Target.Cpu.Model.baseline(t.cpu.arch, t.os) });
+    if (t.cpu.arch == .x86_64)
+        _ = example.addCpuVariant(b, .{ .name = "x86_64_v3", .root_source_file = kernel, .cpu = &std.Target.x86.cpu.x86_64_v3 });
 }
 
 /// napi-zig vs hand-written C against Node-API vs plain JS (and napi-rs,
@@ -605,4 +618,24 @@ fn addBench(b: *std.Build, target: std.Build.ResolvedTarget) void {
     handles.addPassthruArgs();
     handles.has_side_effects = true;
     b.step("bench-handles", "Measure the peak memory of converting arrays of up to 4M elements (handle scopes)").dependOn(&handles.step);
+
+    // Runtime CPU dispatch (1.23): the buffer example's kernel, built for
+    // the architecture's baseline CPU and each level above it.
+    const t = target.result;
+    const dispatch_addon = addAddonFrom(b, b, .{
+        .name = "buffer",
+        .root_source_file = b.path("examples/buffer/src/lib.zig"),
+        .target = b.resolveTargetQuery(.{ .cpu_arch = t.cpu.arch, .os_tag = t.os.tag, .abi = t.abi }),
+        .optimize = .fast,
+        .napi = undefined,
+        .dts = null,
+    });
+    addExampleObjects(b, "buffer", dispatch_addon);
+    const dispatch = b.addSystemCommand(&.{"node"});
+    dispatch.addFileArg(b.path("bench/cpu-dispatch.mjs"));
+    dispatch.addArg("--addon");
+    dispatch.addFileArg(dispatch_addon.node_file);
+    dispatch.addPassthruArgs();
+    dispatch.has_side_effects = true;
+    b.step("bench-cpu-dispatch", "Compare the buffer example's kernel built for each CPU level (runtime CPU dispatch)").dependOn(&dispatch.step);
 }

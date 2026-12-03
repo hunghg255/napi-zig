@@ -105,6 +105,69 @@ pub const Addon = struct {
             step.dependOn(&b.addInstallFileWithDir(dts, dir, addon.dts_file_name.?).step);
         }
     }
+
+    /// Experimental (1.23): builds `options.root_source_file` once more,
+    /// as a compilation of its own for another CPU of the addon's
+    /// architecture, and links the object into the addon - the build half
+    /// of runtime CPU dispatch (docs/API.md, "Runtime CPU dispatch").
+    ///
+    /// Zig 0.17 has no per-function target features, and a module of the
+    /// addon's compilation is compiled for the compilation's CPU whatever
+    /// its own `target` says (its `builtin.cpu` follows the module, its
+    /// machine code does not), so code for another CPU must be a separate
+    /// compilation. The file sees `@import("cpu_variant").name` (the
+    /// variant's name) and exports its functions under names that include
+    /// it - `@export(&sum, .{ .name = "sum_" ++ variant.name, .visibility
+    /// = .hidden })` - which the addon declares `extern` and picks between
+    /// at run time. A file can be a variant any number of times, but not
+    /// also a module of the addon (Zig refuses a file in two modules).
+    ///
+    /// Returns null, building nothing, when `options.cpu` is a CPU of
+    /// another architecture (an x86_64 level in an aarch64 build): the
+    /// addon must then not reference the variant's symbols.
+    pub fn addCpuVariant(addon: *const Addon, b: *std.Build, options: CpuVariantOptions) ?*std.Build.Step.Compile {
+        const target = addon.module.resolved_target.?;
+        var query = target.query;
+        if (options.cpu) |model| {
+            const known = for (target.result.cpu.arch.allCpuModels()) |m| {
+                if (m == model) break true;
+            } else false;
+            if (!known) return null;
+            query.cpu_model = .{ .explicit = model };
+        }
+        query.cpu_features_add.addFeatureSet(options.cpu_features_add);
+        const variant = b.addOptions();
+        variant.addOption([]const u8, "name", options.name);
+        const module = b.createModule(.{
+            .root_source_file = options.root_source_file,
+            .target = b.resolveTargetQuery(query),
+            .optimize = addon.module.optimize,
+            .single_threaded = addon.module.single_threaded,
+            .strip = addon.module.strip,
+            // Linked into a shared library.
+            .pic = true,
+            .imports = options.imports,
+        });
+        module.addImport("cpu_variant", variant.createModule());
+        const object = b.addObject(.{ .name = b.fmt("{s}-{s}", .{ addon.name, options.name }), .root_module = module });
+        addon.module.addObject(object);
+        return object;
+    }
+};
+
+/// Options of `Addon.addCpuVariant` (experimental, 1.23).
+pub const CpuVariantOptions = struct {
+    /// Tells the variants apart: `@import("cpu_variant").name` in the file,
+    /// and part of the object's name. Letters, digits and `_`.
+    name: []const u8,
+    root_source_file: std.Build.LazyPath,
+    /// The CPU to build for, e.g. `&std.Target.x86.cpu.x86_64_v3`; null
+    /// keeps the addon's (with `cpu_features_add` on top).
+    cpu: ?*const std.Target.Cpu.Model = null,
+    /// Features to add to the CPU's.
+    cpu_features_add: std.Target.Cpu.Feature.Set = .empty,
+    /// Modules the file imports.
+    imports: []const std.Build.Module.Import = &.{},
 };
 
 /// Builds a Node.js addon from a Zig root file.

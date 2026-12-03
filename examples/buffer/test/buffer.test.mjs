@@ -98,6 +98,40 @@ describe('napi.TypedArrayAny (1.23)', () => {
   })
 })
 
+describe('runtime CPU dispatch (1.23)', () => {
+  const vectors = (n) => {
+    // Small integers: every build sums them exactly, whatever its order.
+    const a = new Float32Array(n)
+    const b = new Float32Array(n)
+    let expected = 0
+    for (let i = 0; i < n; i++) {
+      a[i] = (i % 13) - 6
+      b[i] = (i % 7) - 3
+      expected += a[i] * b[i]
+    }
+    return { a, b, expected }
+  }
+
+  test('dot() uses the fastest build this CPU runs', () => {
+    const levels = addon.cpuLevels()
+    assert.ok(levels.includes('baseline'))
+    assert.equal(addon.cpuLevel(), levels.at(-1))
+    for (const n of [0, 1, 3, 4, 7, 8, 31, 32, 33, 1000, 4099]) {
+      const { a, b, expected } = vectors(n)
+      assert.equal(addon.dot(a, b), expected, `length ${n}`)
+    }
+    assert.throws(() => addon.dot(new Float32Array(2), new Float32Array(3)), { code: 'LengthMismatch' })
+  })
+
+  test('each build gives the same results', () => {
+    const { a, b, expected } = vectors(1027)
+    for (const level of addon.cpuLevels()) assert.equal(addon.dotWith(level, a, b), expected, level)
+    for (const level of ['baseline', 'x86_64_v3']) {
+      if (!addon.cpuLevels().includes(level)) assert.throws(() => addon.dotWith(level, a, b), { code: 'Unsupported' })
+    }
+  })
+})
+
 describe('zero-copy buffers', () => {
   test('OwnedBuffer hands memory to JS', () => {
     const buf = addon.zeroCopyBuffer(1024, 7)

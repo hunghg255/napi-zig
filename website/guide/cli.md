@@ -33,14 +33,18 @@ target, so cross-compiled builds get correct declarations too.
 | `dts` | `"index.d.ts"` | file name of the declarations; `null` disables them |
 | `napi_version` | `8` | Node-API version the addon declares (10 for zero-copy external strings) |
 | `host_binding` | `.import` | `.dynamic`: find Node-API at load time ([Electron](/guide/electron)) |
-| `link_libc` | true except on Windows | |
+| `link_libc` | true, except on WebAssembly and on Windows | on Windows, from 1.23, libc is linked when something the addon links needs it (before, never) |
 | `wasm_initial_memory`, `wasm_max_memory` | 32 MiB, 1 GiB | threaded wasm only |
 | `strip` | true in fast and small modes | |
 
 `addAddon` returns an `*Addon` with `lib`, `module`, `napi_module`,
 `node_file`, `dts_file`; `install(b)` installs both files into the prefix,
 `installTo(b, step, dir)` somewhere else. Link a C library the usual way
-through `addon.lib` / `addon.module`.
+through `addon.lib` / `addon.module`: from 1.23 the `.d.ts` is generated
+from `addon.module` itself, so a `b.addTranslateC(...)` import, include
+paths, macros and C sources added there count for it too.
+`addon.addCpuVariant(b, options)` (1.23, experimental) links a file built
+for another CPU: [runtime CPU dispatch](/guide/toolchain#runtime-cpu-dispatch).
 
 ## The CLI
 

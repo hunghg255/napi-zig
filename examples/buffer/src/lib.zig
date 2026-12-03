@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const napi = @import("napi");
+const builtin = @import("builtin");
 
 // --- binary data ---------------------------------------------------------------
 
@@ -95,6 +96,149 @@ pub fn byteLengthOf(alloc: std.mem.Allocator, input: napi.Typed(napi.Value, "str
     const array = try value.as(napi.TypedArrayAny, alloc);
     const data = array.slice(u8) orelse return value.env.throw(.type_error, "expected a string or a Uint8Array, got a {s}", .{@tagName(array.kind)});
     return data.len;
+}
+
+// --- runtime CPU dispatch (1.23) -------------------------------------------------
+
+/// The builds of src/kernel.zig linked in (build.zig: `addCpuVariant`).
+pub const CpuLevel = enum(u8) {
+    /// The architecture's baseline CPU: SSE2 on x86_64, NEON on aarch64, ...
+    baseline,
+    /// AVX2 and FMA (x86_64 only).
+    x86_64_v3,
+};
+
+const KernelFn = fn (a: [*]const f32, b: [*]const f32, len: usize) callconv(.c) f64;
+extern fn dot_baseline(a: [*]const f32, b: [*]const f32, len: usize) f64;
+const has_v3_build = builtin.cpu.arch == .x86_64;
+const dot_x86_64_v3 = if (has_v3_build) struct {
+    extern fn dot_x86_64_v3(a: [*]const f32, b: [*]const f32, len: usize) f64;
+}.dot_x86_64_v3 else dot_baseline;
+
+fn kernel(level: CpuLevel) *const KernelFn {
+    return switch (level) {
+        .baseline => dot_baseline,
+        .x86_64_v3 => dot_x86_64_v3,
+    };
+}
+
+/// Whether the CPU the process runs on can run `level`'s build.
+fn runs(level: CpuLevel) bool {
+    return switch (level) {
+        .baseline => true,
+        .x86_64_v3 => if (comptime has_v3_build) v3.get() else false,
+    };
+}
+
+/// `hasX86_64V3()`, asked once: `cpuid` is slow in a virtual machine.
+var v3: struct {
+    known: std.atomic.Value(u8) = .init(0), // 0: not asked yet, 1: no, 2: yes
+
+    fn get(self: *@This()) bool {
+        var known = self.known.load(.monotonic);
+        if (known == 0) {
+            known = if (hasX86_64V3()) 2 else 1;
+            self.known.store(known, .monotonic);
+        }
+        return known == 2;
+    }
+} = .{};
+
+/// x86-64-v3 as `cpuid` reports it: AVX, AVX2, BMI1, BMI2, F16C, FMA,
+/// LZCNT, MOVBE, and an OS that saves the AVX registers (XCR0).
+fn hasX86_64V3() bool {
+    const max = cpuid(0, 0)[0];
+    if (max < 7) return false;
+    const leaf1 = cpuid(1, 0);
+    const ecx1 = leaf1[2];
+    const fma = 1 << 12;
+    const movbe = 1 << 22;
+    const osxsave = 1 << 27;
+    const avx = 1 << 28;
+    const f16c = 1 << 29;
+    const need1: u32 = fma | movbe | osxsave | avx | f16c;
+    if (ecx1 & need1 != need1) return false;
+    // XMM and YMM state enabled by the OS.
+    if (xgetbv0() & 0b110 != 0b110) return false;
+    const ebx7 = cpuid(7, 0)[1];
+    const bmi1 = 1 << 3;
+    const avx2 = 1 << 5;
+    const bmi2 = 1 << 8;
+    const need7: u32 = bmi1 | avx2 | bmi2;
+    if (ebx7 & need7 != need7) return false;
+    if (cpuid(0x80000000, 0)[0] < 0x80000001) return false;
+    const lzcnt = 1 << 5;
+    return cpuid(0x80000001, 0)[2] & lzcnt != 0;
+}
+
+/// eax, ebx, ecx, edx of `cpuid`.
+fn cpuid(leaf: u32, subleaf: u32) [4]u32 {
+    var eax: u32 = undefined;
+    var ebx: u32 = undefined;
+    var ecx: u32 = undefined;
+    var edx: u32 = undefined;
+    asm volatile ("cpuid"
+        : [_] "={eax}" (eax),
+          [_] "={ebx}" (ebx),
+          [_] "={ecx}" (ecx),
+          [_] "={edx}" (edx),
+        : [_] "{eax}" (leaf),
+          [_] "{ecx}" (subleaf),
+    );
+    return .{ eax, ebx, ecx, edx };
+}
+
+fn xgetbv0() u32 {
+    return asm volatile ("xgetbv"
+        : [_] "={eax}" (-> u32),
+        : [_] "{ecx}" (@as(u32, 0)),
+        : .{ .edx = true });
+}
+
+var picked = std.atomic.Value(?*const KernelFn).init(null);
+var picked_level = std.atomic.Value(CpuLevel).init(.baseline);
+
+/// The fastest build this CPU runs, found once (a race finds the same).
+fn pick() *const KernelFn {
+    if (picked.load(.acquire)) |f| return f;
+    const level: CpuLevel = if (runs(.x86_64_v3)) .x86_64_v3 else .baseline;
+    picked_level.store(level, .monotonic);
+    picked.store(kernel(level), .release);
+    return kernel(level);
+}
+
+fn checkLengths(a: napi.TypedArray(f32), b: napi.TypedArray(f32)) !void {
+    if (a.data.len != b.data.len) return error.LengthMismatch;
+}
+
+/// The dot product of two `Float32Array`s, with the build of the kernel
+/// that suits this CPU.
+pub fn dot(a: napi.TypedArray(f32), b: napi.TypedArray(f32)) !f64 {
+    try checkLengths(a, b);
+    return pick()(a.data.ptr, b.data.ptr, a.data.len);
+}
+
+/// The same with the build of `level`; `error.Unsupported` if this CPU
+/// cannot run it.
+pub fn dotWith(level: CpuLevel, a: napi.TypedArray(f32), b: napi.TypedArray(f32)) !f64 {
+    try checkLengths(a, b);
+    if (!runs(level)) return error.Unsupported;
+    return kernel(level)(a.data.ptr, b.data.ptr, a.data.len);
+}
+
+/// The build `dot` uses.
+pub fn cpuLevel() CpuLevel {
+    _ = pick();
+    return picked_level.load(.monotonic);
+}
+
+/// The builds this CPU runs.
+pub fn cpuLevels(alloc: std.mem.Allocator) ![]const CpuLevel {
+    var out: std.ArrayList(CpuLevel) = .empty;
+    for (std.enums.values(CpuLevel)) |level| {
+        if (runs(level)) try out.append(alloc, level);
+    }
+    return out.items;
 }
 
 comptime {

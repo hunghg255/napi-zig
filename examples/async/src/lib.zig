@@ -204,6 +204,46 @@ pub fn blobSize(blob: napi.External(Blob)) u32 {
     return @intCast(blob.ptr.bytes.len);
 }
 
+// --- arguments a task owns (`napi_task_owned`, 1.23) ---------------------------------
+
+var live_jobs = std.atomic.Value(i32).init(0);
+
+/// A job's own copy of its input, released by the task when it ends - or
+/// at once, if the task cannot be made.
+const Job = struct {
+    bytes: []u8,
+
+    pub const napi_task_owned = true;
+
+    fn init(text: []const u8) !Job {
+        const bytes = try napi.allocator.dupe(u8, text);
+        _ = live_jobs.fetchAdd(1, .monotonic);
+        return .{ .bytes = bytes };
+    }
+
+    pub fn deinit(self: *Job) void {
+        napi.allocator.free(self.bytes);
+        _ = live_jobs.fetchSub(1, .monotonic);
+    }
+};
+
+fn jobWork(job: Job, fail: bool) !u32 {
+    if (fail) return error.JobFailed;
+    var sum: u32 = 0;
+    for (job.bytes) |byte| sum +%= byte;
+    return sum;
+}
+
+/// Sums the bytes of `text` on the thread pool, from a copy the task owns.
+pub fn ownedJobAsync(text: []const u8, fail: bool, signal: ?napi.AbortSignal) !napi.Async(u32) {
+    return napi.Async(u32).spawn(jobWork, .{ try Job.init(text), fail }).cancelOn(signal);
+}
+
+/// How many `Job`s are alive.
+pub fn liveJobs() i32 {
+    return live_jobs.load(.monotonic);
+}
+
 // --- rejections with a message and a code (1.23) -------------------------------------
 
 fn parseWork(arena: std.mem.Allocator, text: []const u8) napi.Result(u32) {

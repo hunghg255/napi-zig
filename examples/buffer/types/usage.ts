@@ -20,3 +20,9 @@ addon.describeTypedArray(new ArrayBuffer(1))
 addon.xorBuffer('abc', 1)
 // @ts-expect-error wrong typed array
 addon.sumFloat64(new Float32Array(2))
+
+// Runtime CPU dispatch (1.23).
+export const level: 'baseline' | 'x86_64_v3' = addon.cpuLevel()
+export const product: number = addon.dotWith(addon.cpuLevels()[0], new Float32Array(2), new Float32Array(2))
+// @ts-expect-error not a level
+addon.dotWith('avx512', new Float32Array(2), new Float32Array(2))

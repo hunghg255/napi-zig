@@ -39,7 +39,8 @@ whose tests check them.)
 
 `snake_case` names of functions, methods and fields become `camelCase` in
 JS (`fn add_days` is `addDays`). Type names and `ALL_CAPS` constants keep
-their names. Declarations whose name starts with `napi_` are reserved and
+their names. Leading and trailing underscores are kept: from 1.23 a run of
+them too (`__napi_binding_target` is `__napiBindingTarget`). Declarations whose name starts with `napi_` are reserved and
 never exported.
 
 Other `pub` values are exported as constants:
