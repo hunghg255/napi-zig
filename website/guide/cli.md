@@ -44,7 +44,7 @@ through `addon.lib` / `addon.module`: from 1.23 the `.d.ts` is generated
 from `addon.module` itself, so a `b.addTranslateC(...)` import, include
 paths, macros and C sources added there count for it too.
 `addon.addCpuVariant(b, options)` (1.23, experimental) links a file built
-for another CPU: [runtime CPU dispatch](/guide/toolchain#runtime-cpu-dispatch).
+for another CPU: [runtime CPU dispatch](/guide/toolchain#runtime-cpu-dispatch-1-23-experimental).
 
 ## The CLI
 

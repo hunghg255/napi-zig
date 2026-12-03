@@ -144,7 +144,7 @@ An addon is built for the target's baseline CPU - on x86_64 SSE2, so
 4 lanes of `f32` - to load on every machine. To use AVX2 where the CPU
 has it, build the loop once more for `x86_64_v3` with
 `addon.addCpuVariant` and pick the build at run time:
-[Zig toolchain notes](/guide/toolchain#runtime-cpu-dispatch). The
+[Zig toolchain notes](/guide/toolchain#runtime-cpu-dispatch-1-23-experimental). The
 buffer example's dot product is 1.2-1.3x faster that way on data in the
 caches.
 
