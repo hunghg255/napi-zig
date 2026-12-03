@@ -89,15 +89,17 @@ part **stable** (changes only in a major release) or **experimental** (may
 change in a minor release; pin the exact version if you depend on it).
 
 New features start as experimental and are promoted after one release of
-green CI on every system, runtime and browser. In 1.18:
+green CI on every system, runtime and browser. In 1.21:
 
 - **stable**: everything in this guide unless marked otherwise, including
-  `napi.Latch(T)`, `napi.Channel(T)` and `napi_extends` with generator
+  a wasm package's `./load`, `./wasm` and `./worker` exports (promoted in
+  1.21), the CLI's `napi-zig version` and `napi-zig doctor` (promoted in
+  1.19), `napi.Latch(T)`, `napi.Channel(T)` and `napi_extends` with generator
   classes (promoted in 1.18), `napi.InstanceData(T)` (promoted in 1.16), generator classes
   (`napi_iterator`, promoted in 1.15) and `throw()` on
   `napi.AsyncIterator` (promoted in 1.13);
-- **experimental**: a wasm package's `./load`, `./wasm` and `./worker`
-  exports (new in 1.15), the raw `napi-sys` module, the
+- **experimental**: `napi-zig build --watch` (new in 1.18), the options
+  of `napi-zig new` (new in 1.19), the raw `napi-sys` module, the
   `napi.typegen` / `napi.convert` Zig APIs, `napi.Class(T)` and the CLI's
   programmatic API.
 

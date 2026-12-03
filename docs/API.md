@@ -12,6 +12,20 @@ functions named below - is internal.
 
 ## Stable
 
+1.21 promotes a wasm package's `./load`, `./wasm` and `./worker` exports
+and the threaded browser `load({ worker })` (1.15), with the main
+package's re-exports of them (`<package>/<target>/load`, ..., 1.16) and
+their declarations, after two release cycles without changes: 1.18 last
+changed them (`typesVersions` entries for `node10`, and a `.node.mjs` entry
+under each wasm package's `node` condition), and 1.19 and 1.20 did not
+touch `cli/lib/wasm.mjs`, `cli/lib/esm.mjs`, `cli/lib/artifacts.mjs` or
+`tests/bundlers` (`git log v1.18.0..v1.20.0` lists no commit for them),
+while Vite, webpack, Rollup, esbuild and Parcel build and run them in CI,
+and the pnpm-layout and type-resolution matrices pass. What is stable: the
+export names, what each one is (the table under
+[Bundlers](#bundlers)), `load(options)`'s options and the declared types;
+not the file names inside the packages.
+
 1.19 promotes the CLI's `napi-zig version` and `napi-zig doctor` (both
 1.17) after a release cycle without changes: 1.18 did not touch
 `cli/lib/version.mjs`, `cli/lib/doctor.mjs`, their tests or their
@@ -370,7 +384,7 @@ URL('./x.browser-worker.mjs', import.meta.url), { type: 'module' })`, then
 instantiates on import. Vite and webpack copy the module and bundle the
 worker, so `import addon from '<package>'` is all it takes; esbuild and
 Rollup (without plugins for these patterns) leave both as they are. For
-them a wasm package also exports (1.15, experimental):
+them a wasm package also exports (1.15, stable from 1.21):
 
 | Export | What |
 | --- | --- |
@@ -383,7 +397,7 @@ and the threaded `load()` takes `worker`, the URL of that bundle
 With the main package `<package>`, the wasm package is
 `<package>-wasm32-wasi` or `<package>-wasm32-wasi-threads`.
 
-**Through the main package** (1.16, experimental). pnpm (and other strict
+**Through the main package** (1.16, stable from 1.21). pnpm (and other strict
 package managers) lets an app import only its own dependencies, and the
 wasm package is a dependency of the main package, not of the app. So the
 main package re-exports it: `<package>/<target>/load`, `/wasm` and
@@ -401,7 +415,7 @@ the file it is in, which for these is inside the main package, where pnpm
 links the wasm package. Tested in a pnpm (isolated) `node_modules` layout,
 in which the apps could not import the wasm packages themselves.
 
-**TypeScript** (1.16, experimental, as the exports). Each export above has
+**TypeScript** (1.16, stable from 1.21, as the exports). Each export above has
 a `types` condition, and each browser entry a `.d.mts` next to it, which
 TypeScript finds with a bundler's module resolution (`"moduleResolution":
 "bundler"`). `load` is `load(options?: LoadOptions): Promise<Addon>`,
@@ -507,7 +521,6 @@ const addon = await load({
 
 | API | Why |
 | --- | --- |
-| A wasm package's `./load`, `./wasm` and `./worker` exports, the threaded browser `load({ worker })` (1.15) | New, for bundlers that copy neither the `.wasm` nor workers (esbuild, Rollup): see [Bundlers](#bundlers). The names may still change. |
 | `AddonOptions.delay_load` | A testing aid: the Windows delay-load path on other platforms. |
 | `HostLookup` / `host_lookup = .scan` | A testing aid for the module-scan fallback. |
 | `napi.sys` / the `napi-sys` module (raw Node-API declarations, `sig`, `bindHost`, `hostSource`, `isAvailable`); `napi.c` is the 1.0 alias | Mirrors the C API; grows with it, and signatures may gain precision (e.g. optional pointers). An addon built with napi-zig must not call `napi_set_instance_data` (napi-zig's per-env state lives there; use `napi.InstanceData(T)`). |

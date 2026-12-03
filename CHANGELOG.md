@@ -5,6 +5,15 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
+## [Unreleased]
+
+### Changed
+
+- **A wasm package's `./load`, `./wasm` and `./worker` exports are
+  stable** (1.15), with the threaded browser `load({ worker })`, the main
+  package's re-exports (`<package>/<target>/load`, ..., 1.16) and their
+  declarations: 1.19 and 1.20 did not change them. See `docs/API.md`.
+
 ## [1.20.0]
 
 ### Added
