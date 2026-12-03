@@ -77,10 +77,10 @@ kê phần **ổn định** (chỉ đổi ở bản major) và phần **thử ng
 thử nghiệm và lên mức ổn định sau một chu kỳ release CI xanh trên mọi hệ
 điều hành, runtime và trình duyệt.
 
-Trong 1.21, phần **thử nghiệm** gồm: `napi-zig build --watch` (mới trong
-1.18), các tuỳ chọn của `napi-zig new` (mới trong 1.19), module `napi-sys`,
-API Zig của `napi.typegen` / `napi.convert`, `napi.Class(T)` và API lập trình
-của CLI. Các export `./load`, `./wasm`, `./worker` của gói wasm lên mức ổn
+Trong 1.22, phần **thử nghiệm** gồm: các tuỳ chọn của `napi-zig new` (mới
+trong 1.19), module `napi-sys`, API Zig của `napi.typegen` / `napi.convert`,
+`napi.Class(T)` và API lập trình của CLI. `napi-zig build --watch` lên mức ổn
+định từ 1.22, các export `./load`, `./wasm`, `./worker` của gói wasm lên mức ổn
 định từ 1.21, `napi-zig version` / `napi-zig doctor` từ 1.19,
 `napi.Latch(T)`, `napi.Channel(T)` và `napi_extends` với generator class lên
 mức ổn định từ 1.18, `napi.InstanceData(T)` từ 1.16, generator class

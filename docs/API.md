@@ -12,6 +12,16 @@ functions named below - is internal.
 
 ## Stable
 
+1.22 promotes the CLI's `napi-zig build --watch` and `--run <cmd>` (1.18)
+after a release cycle without changes: 1.20 last changed them (restarting
+Zig when its watcher missed a change, Windows support, stopping when an IPC
+parent disconnects), and 1.21 did not touch `cli/lib/watch.mjs` or
+`cli/test/watch.test.mjs` (`git log v1.20.0..v1.21.0` lists no commit for
+them), while CI runs the watch tests on Linux, macOS and Windows with
+Node.js 22 and 24. What is stable is listed under
+[CLI](#cli-hunghg255napi-zig-cli); the status lines' wording is not, and
+`watch(options)` stays experimental with the rest of the programmatic API.
+
 1.21 promotes a wasm package's `./load`, `./wasm` and `./worker` exports
 and the threaded browser `load({ worker })` (1.15), with the main
 package's re-exports of them (`<package>/<target>/load`, ..., 1.16) and
@@ -298,7 +308,17 @@ the failure path pays for it.
 
 Commands `new`, `build`, `artifacts`, `publish`, `targets` and their flags as
 printed by `napi-zig help` (except those listed as
-[experimental](#experimental)); `version` (1.17, stable from 1.19): one
+[experimental](#experimental)); `build --watch [--run <cmd>]` (1.18,
+stable from 1.22): keeps running and rebuilds the host platform (or each
+`--target`, with `--debug` as for `build`) on every change, writing the
+same files as `napi-zig build`; a change Zig's watcher missed restarts it;
+where Zig cannot watch (or with `NAPI_ZIG_WATCH=node`) it watches the
+project's own `*.zig`, `*.zon` and C files with `fs.watch`; `--run` reruns
+the command after each build that changed the output; Ctrl+C, SIGTERM
+(on Windows Ctrl+Break or closing the console window) or an IPC parent
+disconnecting stops it and removes its cache folders - not the status
+lines' wording, nor which other `build` options combine with `--watch`
+beyond `--target` and `--debug`; `version` (1.17, stable from 1.19): one
 version for the main and the `npm/<target>/` packages - without an
 argument it syncs them to `package.json` (npm's `version` script), with
 `<newversion>` or `major` ... `prerelease` (`--preid`) it bumps them all
@@ -530,7 +550,6 @@ const addon = await load({
 | `napiAbandon(self, env)` hook | Resource release for arguments of aborted calls and (1.13) for results of `napi.Async` tasks that a signal aborted before they were converted. |
 | Programmatic CLI API (`import { build } from '@hunghg255/napi-zig-cli'`) | Provided for build scripts; option names may be refined. |
 | `napi-zig new --wasm`, `--threads`, `--targets <list>`, `--no-ci`, `--package-manager <pm>` (1.19) | New: starting points for a project - the initial `napi.targets` (validated; the workflow's test matrix follows them), the WebAssembly targets with emnapi as development dependencies, `build:wasm` and `demo` scripts, `test/wasm.test.mjs` and a browser demo (`demo/`, served by `demo/serve.mjs`), no workflow, and the package manager the workflow and the printed steps use (`npm`, `pnpm`, `yarn`, `bun`). The default (no flag) generates what 1.18 did, apart from the workflow's changes since. The files generated and the flags' names may still change. Also `newProject({ targets, wasm, threads, ci, packageManager })` in the programmatic API. From 1.21 the generated workflow tests on Node.js 22 and 24 (not 20), builds and publishes with Node.js 24, publishes with npm trusted publishing (OIDC: each package must trust the workflow on npmjs.com; an `NPM_TOKEN` secret still works for the others), installs Corepack from npm for Yarn, and uses the current major versions of the actions. |
-| `napi-zig build --watch`, `--run <cmd>` (1.18) | New: rebuilds the host platform (or each `--target`) on changes through `zig build --watch`, writing the same files as `napi-zig build`, and reruns `--run` after each build that changed them; falls back to watching the project's own files with `fs.watch` where Zig's watcher cannot run (`NAPI_ZIG_WATCH=node` forces that). The status lines, the fallback and which options combine with `--watch` may change. From 1.20 it also notices changes Zig's watcher missed (restarting it), stops when an IPC parent disconnects, and CI runs it on Windows too. Also `watch(options)` in the programmatic API. |
 | `darwin-universal` target id | The file format is standard; the loader lookup order may change. |
 | Target ids `linux-arm-gnueabihf`, `linux-riscv64-gnu`, `win32-ia32`, `freebsd-x64`, `android-arm64` (1.14) | New. `android-arm64` needs the Android NDK (`ANDROID_NDK_HOME`). CI runs the example suites as `arm-linux-gnueabihf` (under QEMU) and `x86-windows-gnu` binaries; the riscv64, FreeBSD and Android builds are only cross-compiled, not run. |
 

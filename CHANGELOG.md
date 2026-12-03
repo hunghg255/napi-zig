@@ -5,6 +5,17 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
+## [Unreleased]
+
+### Changed
+
+- **`napi-zig build --watch` and `--run <cmd>` are stable** (1.18): 1.21
+  did not change them. What is covered - the files written, restarting Zig
+  after a missed change, the `fs.watch` fallback, `--run`, how it stops - is
+  listed in `docs/API.md`; the status lines' wording is not, and
+  `watch(options)` stays experimental with the programmatic API. The status
+  line no longer says "experimental".
+
 ## [1.21.0]
 
 ### Changed

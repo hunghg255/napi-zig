@@ -48,7 +48,7 @@ Usage:
       The target darwin-universal merges darwin-x64 and darwin-arm64 into one
       file. wasm32-wasi and wasm32-wasi-threads write <name>.<target>.wasm
       plus the <name>.<target>.cjs that loads it through emnapi.
-        --watch         (experimental) keep running and rebuild on changes,
+        --watch         keep running and rebuild on changes,
                         through zig build --watch: it watches exactly the
                         files the build reads. Host platform by default, or
                         each --target (not --all or darwin-universal).

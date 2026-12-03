@@ -1,4 +1,4 @@
-// `napi-zig build --watch` (experimental), with a real Zig and a project
+// `napi-zig build --watch`, with a real Zig and a project
 // made by `napi-zig new`: a change to the source is rebuilt and picked up
 // by `--run`, a compile error is reported and the next fix recovers - also
 // when zig's watcher misses the changes (a stand-in zig that never
@@ -137,7 +137,7 @@ describe('build --watch helpers', () => {
       assert.match(napiZig(['build', '--run', 'true'], dir).stderr, /--run needs --watch/)
       assert.match(napiZig(['build', '--watch', '--all'], dir).stderr, /not --all/)
       assert.match(napiZig(['build', '--watch', '--target', 'darwin-universal'], dir).stderr, /watch darwin-x64 or darwin-arm64/)
-      assert.match(napiZig(['help'], dir).stdout, /--watch .*experimental/)
+      assert.match(napiZig(['help'], dir).stdout, /--watch {9}keep running and rebuild on changes/)
       // New projects have it as `npm run dev`.
       const template = JSON.parse(readFileSync(join(here, '..', 'template', 'package.json.tmpl'), 'utf8').replace('{{TARGETS}}', '[]'))
       assert.equal(template.scripts.dev, 'napi-zig build --watch --debug --run "node --test"')
