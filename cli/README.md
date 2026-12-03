@@ -8,7 +8,7 @@ napi-zig new <name> [--napi-path <dir>]   scaffold a project (with a CI workflow
     [--wasm [--threads]] [--targets <list>] [--no-ci] [--package-manager <pm>]
                                           (1.19, experimental) starting points: see below
 napi-zig build [--target <id>]... [--all] build <name>.<target>.node + index.d.ts (+ index.mjs)
-napi-zig build --watch [--run <cmd>]      rebuild on every change (experimental)
+napi-zig build --watch [--run <cmd>]      rebuild on every change
 napi-zig artifacts [--out-dir <dir>] [--clean]  create npm/<target>/ packages
 napi-zig publish [--dry-run]              npm publish the platform packages, then the main one
                                           (skips what is already on the registry: run it again
@@ -231,7 +231,7 @@ which npm asks a stand-in for an OIDC token for every package.
 
 ## Rebuilding on changes
 
-`napi-zig build --watch` (1.18, experimental) keeps running and rebuilds
+`napi-zig build --watch` (1.18, stable from 1.22) keeps running and rebuilds
 whenever something the build reads changes:
 
 ```sh

@@ -1,4 +1,4 @@
-// `napi-zig build --watch` (experimental): rebuild on changes.
+// `napi-zig build --watch` (stable from 1.22): rebuild on changes.
 //
 // Each target gets a `zig build --watch` of its own, so Zig decides what to
 // watch - exactly the files its build graph read, the napi package and any
@@ -599,7 +599,7 @@ export function watch(options) {
 
   const how = useZigWatch ? 'zig build --watch' : "fs.watch on the project's files"
   console.log(
-    `napi-zig: watching ${project.addonName} for ${targets.map((t) => t.id).join(', ')} (${how}, experimental); Ctrl+C to stop`,
+    `napi-zig: watching ${project.addonName} for ${targets.map((t) => t.id).join(', ')} (${how}); Ctrl+C to stop`,
   )
   for (const session of sessions) {
     if (session.mode === 'zig') watchWithZig(session)

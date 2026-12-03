@@ -62,7 +62,7 @@ napi-zig targets
 | Command | What it does |
 | --- | --- |
 | `new` | scaffolds a project: `src/lib.zig`, `build.zig`, the `index.js` loader, `browser.mjs`, tests, a GitHub Actions workflow; options (1.19, experimental) pick the targets, add WebAssembly with a browser demo, drop the workflow or use pnpm, yarn or bun - see [Starting a project](#starting-a-project) |
-| `build` | runs `zig build` and writes `<name>.<target>.node` (+ `index.d.ts`) next to `package.json`; defaults to the host platform, optimized (`fast`); with `--watch` (experimental) it keeps rebuilding on changes - see [Rebuilding on changes](#rebuilding-on-changes) |
+| `build` | runs `zig build` and writes `<name>.<target>.node` (+ `index.d.ts`) next to `package.json`; defaults to the host platform, optimized (`fast`); with `--watch` it keeps rebuilding on changes - see [Rebuilding on changes](#rebuilding-on-changes) |
 | `artifacts` | creates `npm/<target>/` packages (with `os`, `cpu`, `libc`) and lists them in `optionalDependencies`; takes the binaries from `--out-dir` if `build` wrote them there; reports packages of targets no longer in `napi.targets`, and `--clean` removes them |
 | `publish` | verifies the packages, then `npm publish`es each platform package and finally the main one; `--dry-run` uploads nothing. A package whose version is already on the registry (`npm view`) is skipped, so after a partial failure - a network error, a rate limit - running it again publishes the rest; the main package goes out only once every platform package is there |
 | `version` | gives the main package and every `npm/<target>/` package one version and pins it in `optionalDependencies` (1.17; stable from 1.19): without an argument it syncs them to `package.json` (the form for npm's `version` script), with one it bumps them all - see [Releasing](#releasing) |
@@ -155,7 +155,7 @@ installs only the matching one from `optionalDependencies`.
 
 ### Rebuilding on changes
 
-`napi-zig build --watch` (1.18, experimental) is the development loop: it
+`napi-zig build --watch` (1.18, stable from 1.22) is the development loop: it
 rebuilds whenever a file the build reads changes, and `--run` reruns a
 command after each build.
 

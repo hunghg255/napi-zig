@@ -1,6 +1,6 @@
 .{
     .name = .napi,
-    .version = "1.21.0",
+    .version = "1.22.0",
     .fingerprint = 0xa8f95e31979a7c0b,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{},

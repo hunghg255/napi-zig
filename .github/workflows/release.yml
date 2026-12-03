@@ -1,12 +1,12 @@
 # Releases napi-zig. Two ways to start it:
 #   - push a v* tag, or
 #   - run this workflow by hand (Actions > Release > Run workflow) on the
-#     default branch, with the tag to create, e.g. v1.21.0: it verifies that
+#     default branch, with the tag to create, e.g. v1.22.0: it verifies that
 #     branch (a run started from any other branch fails), creates and
 #     pushes the annotated tag, then continues as for a pushed tag.
 #
 # The Zig package needs no publishing step: consumers fetch the tagged source
-#   zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.21.0
+#   zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.22.0
 # @hunghg255/napi-zig-cli is published with npm Trusted Publishing (OIDC): the
 # package's npm settings trust this repository's release.yml, so no token or
 # secret is involved and provenance is attached automatically.
@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag to create on the default branch, e.g. v1.21.0'
+        description: 'Tag to create on the default branch, e.g. v1.22.0'
         required: true
 
 # Least privilege: jobs that need more ask for it.

@@ -46,6 +46,8 @@ test('loads in a host executable that is not called node', { timeout: 60_000 }, 
     assert.equal(result.status, 0, result.stderr)
     assert.deepEqual(JSON.parse(result.stdout), [binding, 42, Number(process.versions.node.split('.')[0]), addon.hostSource()])
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    // Windows can keep the copied executable locked for a moment after the
+    // process exits (EBUSY): retry, as rmSync does for EBUSY with maxRetries.
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })

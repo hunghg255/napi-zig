@@ -146,6 +146,19 @@ pub const Held = struct {
 /// (1.21: it went back to the pool before, and the lane's next steps went
 /// through the pool); not getting it in time does not count as a wait in
 /// vain (the turn took the time, not the consumer).
+///
+/// Under Bun the lanes keep 1.20's settings (1.22): two pool threads wait
+/// at most, a pool thread whose result waits for a turn goes back to the
+/// pool after its 50 us, and results come for 100 us before a turn. Bun's
+/// pool has one thread per CPU and runs the file system calls too, and an
+/// `fs.stat` loop next to several streams gets about twice the calls it
+/// gets under Node.js, so how soon a pool thread takes up such a call
+/// decides how many it gets: with three threads waiting on four CPUs,
+/// four transforms left an `fs.stat` loop about a quarter fewer calls
+/// than 1.20 did, with its calls taking a third longer (and as many turns
+/// of the loop). Sleeping through the turn did not pay under Bun either
+/// (waking a sleeping thread took about 60 us on the machine measured,
+/// and Bun's turns are short). ARCHITECTURE.md item 35, bench/README.md.
 pub const Lane = struct {
     vtable: *const VTable,
     /// (32 bits: a pool thread may sleep on it, `parked`.)
@@ -200,8 +213,9 @@ pub const Lane = struct {
     /// How long results may come in a row before the event loop gets a
     /// turn (see `Lane`). Shorter gives other callbacks more turns and
     /// costs several lanes at once more of their speed (bench/README.md;
-    /// 100 us in 1.20).
+    /// 100 us in 1.20, and still under Bun: see `Lane`).
     const burst_ns = 75 * std.time.ns_per_us;
+    const bun_burst_ns = 100 * std.time.ns_per_us;
 
     /// Per JS thread, that is per event loop: when the first result since
     /// the last turn came (0: none since), whether the marker is on its
@@ -214,8 +228,11 @@ pub const Lane = struct {
     const marker: *anyopaque = &marker_target;
 
     /// How many pool threads may wait at once (0xff: not known yet):
-    /// 3, or one fewer than the CPUs.
+    /// 3, or one fewer than the CPUs; 2 at most under Bun.
     var max_lingering: std.atomic.Value(u8) = .init(0xff);
+    /// The host is Bun, which keeps 1.20's settings (see `Lane`). Set as
+    /// an env registers the addon, before any step.
+    pub var under_bun: std.atomic.Value(bool) = .init(false);
     /// Pool jobs that have waited (and still run).
     var lingering_jobs: std.atomic.Value(u32) = .init(0);
 
@@ -280,9 +297,10 @@ pub const Lane = struct {
             burst_start = now;
         } else if (!turn_due) {
             const elapsed = now - burst_start;
+            const burst: i96 = if (under_bun.load(.monotonic)) bun_burst_ns else burst_ns;
             if (!marker_out) {
-                if (elapsed >= burst_ns / 2) marker_out = postMarker(lane);
-            } else if (elapsed >= burst_ns) {
+                if (elapsed >= @divTrunc(burst, 2)) marker_out = postMarker(lane);
+            } else if (elapsed >= burst) {
                 turn_due = true;
             }
         }
@@ -324,7 +342,8 @@ pub const Lane = struct {
         var limit = max_lingering.load(.monotonic);
         if (limit == 0xff) {
             const count = std.Thread.getCpuCount() catch 1;
-            limit = @intCast(@min(count -| 1, 3));
+            const most: usize = if (under_bun.load(.monotonic)) 2 else 3;
+            limit = @intCast(@min(count -| 1, most));
             max_lingering.store(limit, .monotonic);
         }
         if (lingering_jobs.fetchAdd(1, .monotonic) >= limit) {
@@ -347,8 +366,8 @@ pub const Lane = struct {
     /// Pool thread, state `lingering`: waits for a step. False if none
     /// came in time (the lane is `idle` again). `after_turn`: the result
     /// waits for a turn of the event loop, so the thread then sleeps until
-    /// the step comes (`park`), and a wait in vain is not the consumer's
-    /// (no back-off).
+    /// the step comes (`park`; under Bun it gives the lane back instead),
+    /// and a wait in vain is not the consumer's (no back-off).
     fn awaitStep(lane: *Lane, after_turn: bool) bool {
         const io = std.Io.Threaded.global_single_threaded.io();
         const deadline = std.Io.Timestamp.now(io, .awake).nanoseconds + linger_ns;
@@ -363,8 +382,12 @@ pub const Lane = struct {
             if (lingering_jobs.load(.monotonic) > 2) std.Thread.yield() catch {};
             if (std.Io.Timestamp.now(io, .awake).nanoseconds < deadline) continue;
             if (after_turn) {
-                if (lane.park()) break;
-                return false;
+                if (!under_bun.load(.monotonic)) {
+                    if (lane.park()) break;
+                    return false;
+                }
+                if (lane.state.cmpxchgStrong(lingering, idle, .release, .acquire) == null) return false;
+                break; // (handed over just now)
             }
             // In vain: the next steps do not wait (set before the lane is
             // given back, for the next pool job to see).

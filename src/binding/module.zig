@@ -7,6 +7,7 @@ const config = @import("../core/config.zig");
 const convert = @import("../convert/convert.zig");
 const function = @import("function.zig");
 const class = @import("class.zig");
+const step = @import("../async/step.zig");
 const naming = @import("../core/naming.zig");
 const Env = @import("../core/env.zig").Env;
 const Error = @import("../core/env.zig").Error;
@@ -135,12 +136,18 @@ fn hostIsUsable(raw_env: c.napi_env) bool {
 /// Deno and emnapi do not, so napi-zig checks the receiver itself there.
 fn hostChecksReceivers(env: Env) bool {
     if (@import("builtin").cpu.arch.isWasm()) return false;
-    const global = env.getGlobal() catch return false;
     for ([_][:0]const u8{ "Bun", "Deno" }) |name| {
-        var has = false;
-        if (c.napi_has_named_property(env.raw, global, name.ptr, &has) != .ok or has) return false;
+        if (hasGlobal(env, name) orelse true) return false;
     }
     return true;
+}
+
+/// Whether the global object has a property `name` (null: cannot tell).
+fn hasGlobal(env: Env, name: [:0]const u8) ?bool {
+    const global = env.getGlobal() catch return null;
+    var has = false;
+    if (c.napi_has_named_property(env.raw, global, name.ptr, &has) != .ok) return null;
+    return has;
 }
 
 /// `malloc`/`free` over napi-zig's allocator, with the size kept in front of
@@ -185,6 +192,8 @@ pub fn module(comptime Root: type) void {
             if (c.binding != .import and !hostIsUsable(raw_env)) return null;
             const env: Env = .{ .raw = raw_env };
             class.check_receivers.store(!hostChecksReceivers(env), .monotonic);
+            // (Bun: the async lanes keep 1.20's settings; see `step.Lane`.)
+            if (step.Lane.enabled and hasGlobal(env, "Bun") == true) step.Lane.under_bun.store(true, .monotonic);
             // napi-zig's per-env state from the start, rather than on first
             // use: it records the env's JS thread, which blocking waits
             // (`napi.Latch.wait`, `napi.Channel.sendWait`...) refuse to
