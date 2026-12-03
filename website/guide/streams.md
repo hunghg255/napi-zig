@@ -124,6 +124,9 @@ and after a wait in vain the next steps do not wait - so a slow consumer
 costs no extra CPU and other work on the pool still gets its turn.
 Nothing changes in what you write; for tiny items, yielding a batch per
 step is still cheaper.
+From 1.20 the items do not keep the event loop from its other work:
+after about 100 us of results without a turn, the next ones wait for one
+(see *How fast chunks move* below).
 
 ### Read-ahead
 
@@ -362,6 +365,13 @@ through `pipeThrough` from about 7k to 66k (Bun: about 9x and 10x). The same bou
 apply (at most two waiting pool threads, back-off after a wait in vain,
 never after an error, a `.pending` step or the end), and nothing changes
 in what you write.
+
+Fast steps do not take the event loop over: from 1.20, once results have
+come for about 100 us without a turn of the event loop, the next ones wait
+for one, so timers, `setImmediate` and other I/O callbacks run in between.
+A single write loop or transform keeps its speed; several fast streams at
+once give up some of theirs (up to about a quarter under Node.js) for those
+turns.
 
 ## Reading a JS `ReadableStream` from Zig
 

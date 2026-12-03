@@ -11,7 +11,7 @@ import { crc32, fingerprint, zigName } from '../lib/new.mjs'
 import { buildsNative, optimizeMode, zigBuildArgs } from '../lib/build.mjs'
 import { ANDROID_API, TARGETS, androidLibcFile, findTarget, hostTargetId, targetId, zigTriple } from '../lib/targets.mjs'
 import { createUniversal, machoArch, readUniversal } from '../lib/macho.mjs'
-import { isPublished, npmCommand } from '../lib/publish.mjs'
+import { isPublished, npmCommand, npmEnv } from '../lib/publish.mjs'
 import { wasmMemoryImport } from '../lib/wasm-memory.mjs'
 import { MAIN_ENTRY } from '../lib/artifacts.mjs'
 import { esmEntry, exportedNames } from '../lib/esm.mjs'
@@ -1046,6 +1046,36 @@ process.exit(2)
     assert.equal(calls().filter((c) => c.args[0] === 'publish').length, 0)
   })
 
+  // The registry rejects provenance (E422) for a package without a
+  // "repository": refused before npm runs. (1.20)
+  test('publish --provenance needs a repository in every package', () => {
+    const packagePath = join(project, 'package.json')
+    const original = readFileSync(packagePath, 'utf8')
+    try {
+      rmSync(log, { force: true })
+      const refused = napiZig(['publish', '--provenance', '--dry-run'], project, { NAPI_ZIG_NPM: fakeNpm, GITHUB_REPOSITORY: 'acme/demo' })
+      assert.equal(refused.status, 1)
+      assert.match(refused.stderr, /--provenance: npm only accepts provenance .*@acme\/demo-linux-x64-gnu.*@acme\/demo name none\. Add "repository": "github:acme\/demo" to package\.json, then run "napi-zig artifacts"/)
+      assert.deepEqual(calls(), [], 'npm was not run')
+
+      // In package.json only: the platform packages still name none.
+      writeFileSync(packagePath, JSON.stringify({ ...JSON.parse(original), repository: { type: 'git', url: 'git+https://github.com/acme/demo.git' } }, null, 2))
+      const platforms = napiZig(['publish', '--provenance', '--dry-run'], project, { NAPI_ZIG_NPM: fakeNpm })
+      assert.equal(platforms.status, 1)
+      assert.match(platforms.stderr, /@acme\/demo-linux-x64-gnu.* none\. Run "napi-zig artifacts"/)
+      assert.doesNotMatch(platforms.stderr, /@acme\/demo name/)
+
+      assert.equal(napiZig(['artifacts', '--out-dir', 'out'], project).status, 0)
+      const ready = napiZig(['publish', '--provenance', '--dry-run'], project, { NAPI_ZIG_NPM: fakeNpm })
+      assert.equal(ready.status, 0, ready.output)
+      // (All published by now: npm view only.)
+      assert.ok(calls().length > 0 && calls().every((call) => call.args[0] === 'view'))
+    } finally {
+      writeFileSync(packagePath, original)
+      assert.equal(napiZig(['artifacts', '--out-dir', 'out'], project).status, 0)
+    }
+  })
+
   test('isPublished reads npm view', () => {
     const saved = process.env.NAPI_ZIG_NPM
     process.env.NAPI_ZIG_NPM = fakeNpm
@@ -1058,6 +1088,35 @@ process.exit(2)
       else process.env.NAPI_ZIG_NPM = saved
     }
   })
+})
+
+// `yarn napi-zig publish` (Yarn 1) runs with npm_config_registry set to
+// Yarn's mirror: npm would publish there, without the token setup-node
+// writes for registry.npmjs.org. (1.20)
+test('npm runs without the registry Yarn 1 sets', () => {
+  const env = { PATH: 'x', npm_config_registry: 'https://registry.yarnpkg.com', npm_config_user_agent: 'yarn/1.22.22' }
+  assert.deepEqual(npmEnv(env), { PATH: 'x', npm_config_user_agent: 'yarn/1.22.22' })
+  assert.equal(npmEnv({ NPM_CONFIG_REGISTRY: 'https://registry.yarnpkg.com/' }).NPM_CONFIG_REGISTRY, undefined)
+  // Any other registry is the user's choice.
+  assert.deepEqual(npmEnv({ npm_config_registry: 'https://registry.example.test/' }), { npm_config_registry: 'https://registry.example.test/' })
+
+  // And npm (here a stand-in that prints the registry it was given) gets that environment.
+  const dir = mkdtempSync(join(tmpdir(), 'napi-zig-npm-env-'))
+  const saved = { npm: process.env.NAPI_ZIG_NPM, registry: process.env.npm_config_registry }
+  try {
+    const fakeNpm = join(dir, 'npm.cjs')
+    writeFileSync(fakeNpm, "process.stdout.write(String(process.env.npm_config_registry))\n")
+    process.env.NAPI_ZIG_NPM = fakeNpm
+    process.env.npm_config_registry = 'https://registry.yarnpkg.com'
+    const [command, argv, spawnOptions] = npmCommand(['view'])
+    assert.equal(spawnSync(command, argv, { ...spawnOptions, encoding: 'utf8' }).stdout, 'undefined')
+  } finally {
+    for (const [key, name] of [['npm', 'NAPI_ZIG_NPM'], ['registry', 'npm_config_registry']]) {
+      if (saved[key] === undefined) delete process.env[name]
+      else process.env[name] = saved[key]
+    }
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 // The main package's re-exports of its wasm packages (1.16), with stand-in

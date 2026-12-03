@@ -5,6 +5,112 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
+## [1.20.0]
+
+### Added
+
+- **`napi-zig build --watch` stops when an IPC parent disconnects**: started
+  from Node.js with an IPC channel (`child_process.fork`), the watch stops
+  and cleans up when the parent disconnects (or exits) - the way to stop it
+  from a script on Windows, where Node.js cannot send a child Ctrl+C. Ctrl+Break
+  and closing the console window stop it cleanly on Windows too.
+
+- **The workflow `napi-zig new` generates runs in CI.** Until now only its
+  text was checked. The new **Generated CI** workflow
+  (`.github/workflows/generated-ci.yml`) generates a project for each of
+  seven variants - the npm default, pnpm, Yarn 1, Yarn 4 (as `corepack
+  use yarn@4` would pin it), Bun, `--wasm --threads`, and a `--targets`
+  list with cross targets no runner tests, darwin-x64 and a wasm build -
+  with this checkout's CLI (`npm pack`) and napi-zig (`--napi-path`), and
+  runs its `.github/workflows/ci.yml` with `tools/run-generated-ci.mjs`:
+  the build job (every target, from Linux), the test job's combinations
+  for the runner, and the publish job as `napi-zig publish --dry-run` on a
+  pretend `v*` tag. Each job starts from a fresh copy of the project with
+  no lockfile, as the first push of a new project does; files move between
+  jobs only through the upload/download-artifact steps and their path
+  patterns, and the test runs must pass with nothing skipped. The test
+  job also runs on `windows-latest` (npm, Yarn 1, Bun, a wasm stand-in),
+  `macos-latest` (native, and darwin-x64 under Rosetta 2), and
+  `ubuntu-24.04-arm`, and on Node.js 20, with the binaries the Linux job
+  built. Every generated workflow is linted with actionlint (1.7.12, as are
+  this repository's own workflows) and every `runs-on`, per matrix
+  combination, must be a GitHub-hosted runner label. The runner reads the
+  YAML with `tools/workflow-yaml.mjs`, a strict reader without
+  dependencies; `cli/test/new.test.mjs` uses both to check the generated
+  matrices, job names, `if:` conditions and steps of every variant.
+
+### Changed
+
+- **Fast async iterators and streams leave the event loop its turns.**
+  Since 1.18 (iterators) and 1.19 (`napi.Sink` / `napi.Duplex`) a step's
+  result reaches JS through a thread-safe function, whose posts Node.js
+  runs in a loop for as long as new ones come in (up to 1000 in a row;
+  Bun without a limit). Where the next step was handed over while a
+  result was delivered - read-ahead, a `ReadableStream`, a transform, a
+  duplex's two sides, several streams at once - the JS thread stayed in
+  that loop, and timers, `setImmediate` and I/O callbacks waited: an
+  `fs.stat` loop next to a concurrent duplex got 3.3k calls/s (1.18:
+  13.7k). Once results have come for 100 us without a turn of the event
+  loop, the next ones now wait for one, through a second thread-safe
+  function that the loop checks before the first; the JS thread notices a
+  turn by an empty marker it posts there. Results that the loop already
+  turns between are not held up. Alternating the 1.18, 1.19 and new
+  builds in one process (bench/fairness.mjs, medians of 21 rounds;
+  bench/README.md), `fs.stat` calls/s next to one concurrent duplex 3.3k
+  -> 7.5k, two 4.2k -> 7.2k, four write loops 4.4k -> 5.4k, four
+  transforms 5.3k -> 6.3k, a `ReadableStream` 4.0k -> 8.0k under Node.js
+  22; a single write loop, transform or `for await` over a plain
+  iterator keeps its speed, several at once (or a stream reading ahead)
+  lose up to about a quarter of their items per second under Node.js and
+  up to about a seventh under Bun 1.4.5, where `fs.stat` gains 15-50%.
+  1.18's rates for `fs.stat` are not reached next to several streams:
+  those came with streams 2-3x slower. Tested in
+  `examples/async/test/async_iterator.test.mjs` (timers, `setImmediate`
+  and `fs` callbacks run while fast iterators and a duplex run).
+  Natively only: WebAssembly queues every step, as before.
+
+### Fixed
+
+- **`napi-zig build --watch` no longer misses changes Zig's watcher
+  misses.** On macOS, Zig 0.17's watcher listens (a new FSEvents stream
+  "since now") only while it waits, so a file written during a build or
+  the moment one ended - an edit saved right after a failed build, say -
+  was never rebuilt. The CLI now also watches the project's `*.zig`,
+  `*.zon` and C files with `fs.watch` in Zig's mode and notes their mtime
+  and size when each round starts; when Zig is idle 1.5 s after a change
+  and a file differs from the start of the last round, it restarts
+  `zig build --watch`. A change Zig saw never causes a restart. The test's
+  macOS re-save workaround and the documented caveat are gone, and a test
+  with a stand-in Zig whose watcher never fires covers the recovery on
+  Linux and macOS.
+- **`napi-zig build --watch` on Windows**: stopping or restarting Zig ends
+  the whole process tree (`taskkill /T`): `zig.exe` runs the build runner
+  as a child process there (elsewhere zig execs it), which `kill()` left
+  running, watching and holding the CLI's pipes, so `stop()` could hang
+  (Ctrl+C reaches every process on the console, so it did not).
+  Removing the watch prefixes retries while Windows still holds a file.
+  The watch tests now run on Windows in CI (stopped through the IPC
+  channel).
+
+- **`napi-zig publish` under Yarn 1 published to Yarn's registry.** `yarn
+  napi-zig publish` (the generated workflow's publish step in a yarn
+  project) and `yarn release` run with `npm_config_registry` set to
+  `https://registry.yarnpkg.com`, which overrode `.npmrc`: npm published
+  there, without the token actions/setup-node writes for
+  registry.npmjs.org. npm now runs without that variable (another
+  registry set that way is kept).
+- **The generated publish job failed on its first tag.** npm rejects the
+  provenance statement of `--provenance` for a package whose
+  package.json has no `"repository"` matching the GitHub repository it is
+  published from, and `napi-zig new` cannot know that repository. The
+  publish job now sets `repository` to the workflow's repository when
+  package.json names none, before `napi-zig artifacts` copies it into the
+  platform packages. `napi-zig publish --provenance` itself refuses to
+  start, saying what to add, when a package to publish has no
+  `repository`, instead of failing after the first upload attempt.
+- The generated workflow's comment asks for an npm granular access token:
+  npm no longer issues automation tokens.
+
 ## [1.19.0]
 
 ### Added

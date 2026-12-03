@@ -24,6 +24,34 @@
 // `fs.watch` instead and runs a plain `zig build` after each change. It
 // does the same, until the next change, when zig stops on its own: zig
 // cannot watch while build.zig itself does not compile.
+//
+// Missed changes. Zig's watcher does not see every change on every
+// platform. On macOS (Zig 0.17, lib/compiler/Maker/Watch/FsEvents.zig)
+// each wait for changes creates a new FSEvents stream starting "since now"
+// (`since_event = .since_now`, which Zig chose to avoid redundant
+// rebuilds), and the stream only exists while zig waits. A file written
+// while a round runs (after the compiler read it), or between the end of a
+// round (its summary line, which is when the CLI reports it) and the start
+// of the next stream (after `updateWatch`), produces an event nobody
+// listens to: zig then waits for the next change, however long that takes
+// (CI saw nothing in four minutes for an edit written the moment a failed
+// round ended). Linux (fanotify marks that persist between rounds, events
+// queued meanwhile) and Windows (directory handles kept open, each
+// re-armed as it is read) keep their watches across rounds, yet CI has
+// seen Linux miss an edit written right after the first round too, so the
+// CLI depends on none of them. So, in zig mode too, it watches the
+// project's own sources and build files (`*.zig`, `*.zon`, C) with
+// `fs.watch`, and notes their mtime and size when each round starts. When
+// zig is between rounds `GRACE_MS` after the last such change or the end of
+// the last round - long past zig's 50 ms debounce, so a change zig did see
+// has started its round by then - and a file differs from what it was at
+// the start of the last round, zig missed it: the CLI restarts
+// `zig build --watch` (stopping the old one first, so two zigs never build
+// at once), which builds the files as they are now with a warm cache. A
+// change zig noticed never leads to a restart: its round starts within the
+// grace period and takes a new snapshot. A changed file that is not an
+// input of the build at all (a `.zig` file no step reads) costs one
+// restart and a round with nothing to do.
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, watch as fsWatch, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
@@ -44,6 +72,13 @@ const NO_WATCH = /--watch not yet implemented|file watching (is unavailable|fail
 const SOURCE = /\.(zig|zon|c|h|cc|cpp|hpp|m|s|S)$/
 const IGNORED_DIRS = /^(\.zig-cache.*|zig-out|zig-pkg|node_modules|npm|\.git|wasm)$/
 const DEBOUNCE_MS = 200
+// Ctrl+C and kill; on Windows (where SIGTERM is never delivered) Ctrl+Break
+// and the console window closing (SIGHUP there: Windows ends the process
+// soon after, so clean up first).
+const SIGNALS = ['SIGINT', 'SIGTERM', ...(process.platform === 'win32' ? ['SIGBREAK', 'SIGHUP'] : [])]
+// How long zig gets to start a round for a change before the CLI checks
+// whether it missed it (see the top of this file).
+const GRACE_MS = 1500
 
 function clock() {
   return new Date().toTimeString().slice(0, 8)
@@ -104,6 +139,55 @@ export class ZigOutput {
   flush() {
     if (this.buffer) this.push('\n')
   }
+}
+
+/**
+ * The project's source and build files (what the fs.watch fallback
+ * watches), each with its mtime and size: `Map<path, string>`.
+ */
+export function snapshotSources(dir) {
+  const files = new Map()
+  const walk = (path) => {
+    let entries = []
+    try {
+      entries = readdirSync(path, { withFileTypes: true })
+    } catch {}
+    for (const entry of entries) {
+      const file = join(path, entry.name)
+      if (entry.isDirectory()) {
+        if (!IGNORED_DIRS.test(entry.name)) walk(file)
+      } else if (SOURCE.test(entry.name)) {
+        try {
+          const stat = statSync(file)
+          files.set(file, `${stat.mtimeMs}:${stat.size}`)
+        } catch {}
+      }
+    }
+  }
+  walk(dir)
+  return files
+}
+
+/** The files added, removed or changed between two `snapshotSources`. */
+export function changedSources(before, after) {
+  const changed = []
+  for (const [file, stamp] of after) if (before.get(file) !== stamp) changed.push(file)
+  for (const file of before.keys()) if (!after.has(file)) changed.push(file)
+  return changed
+}
+
+/**
+ * Stops a process and what it started: zig.exe runs the build runner as a
+ * child process on Windows (elsewhere zig execs it, so it is the same
+ * process), and TerminateProcess - what `kill()` does there - would leave
+ * that running, still watching and holding our pipes.
+ */
+function killTree(child, signal = 'SIGTERM') {
+  if (child.pid === undefined) return
+  try {
+    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
+    else child.kill(signal)
+  } catch {}
 }
 
 /**
@@ -214,7 +298,8 @@ class Runner {
  * Watches the project and rebuilds on changes; see the top of this file.
  * Takes `build()`'s options (not `all`) plus `run`, a shell command run
  * after each build that changed the outputs. Returns `{ stop, stopped }`:
- * `stop()` ends it (Ctrl+C does too), `stopped` resolves when it has ended.
+ * `stop()` ends it (so do Ctrl+C, SIGTERM and, when started with an IPC
+ * channel, the parent disconnecting), `stopped` resolves when it has ended.
  */
 export function watch(options) {
   const project = loadProject(resolve(options.cwd ?? '.'))
@@ -236,6 +321,7 @@ export function watch(options) {
   let sources = null
   let debounce = null
   let changed = new Set()
+  let grace = null
 
   const sessions = targets.map((target) => ({
     target,
@@ -253,6 +339,8 @@ export function watch(options) {
     again: false,
     // 'zig' mode: zig exited, restart it after the next change.
     waiting: false,
+    // 'zig' mode: the project's sources when the last round started.
+    seen: new Map(),
   }))
 
   function zigArgs(session, watching) {
@@ -273,7 +361,14 @@ export function watch(options) {
   function started(session) {
     session.start = Date.now()
     session.lines = []
+    if (session.mode === 'zig') session.seen = snapshotSources(project.dir)
     status(`building ${session.target.id}`)
+  }
+
+  // Starts `zig build --watch` (again); its first round has no start marker.
+  function watchWithZig(session) {
+    started(session)
+    spawnZig(session, true)
   }
 
   function spawnZig(session, watching) {
@@ -320,6 +415,11 @@ export function watch(options) {
       if (session.child === child) session.child = null
       // Ctrl+C reaches zig too (and may do so before it reaches us).
       if (stopping || signal === 'SIGINT' || code === 0xc000013a) return
+      // Stopped by checkMissed(): start it again.
+      if (child.restarting) {
+        watchWithZig(session)
+        return
+      }
       if (!watching) {
         // A plain `zig build` that stopped before its summary (build.zig
         // did not compile, say).
@@ -349,6 +449,8 @@ export function watch(options) {
     const lines = session.lines
     session.start = null
     session.lines = []
+    // Did a change land while it ran, unseen by zig? (See the top.)
+    if (session.mode === 'zig' && session.child) checkSoon()
     if (failed) {
       session.ok = false
       status(`build failed: ${session.target.id}${took}: ${firstError(lines) || reason || 'see above'}`)
@@ -402,9 +504,34 @@ export function watch(options) {
     spawnZig(session, false)
   }
 
+  // In zig mode: check, once things are quiet, that zig saw the changes.
+  function checkSoon() {
+    if (stopping || !useZigWatch) return
+    clearTimeout(grace)
+    grace = setTimeout(checkMissed, GRACE_MS)
+  }
+
+  function checkMissed() {
+    let now = null
+    for (const session of sessions) {
+      const child = session.child
+      // (A round running now checks again when it ends.)
+      if (session.mode !== 'zig' || session.waiting || !child || child.restarting || session.start !== null) continue
+      now ??= snapshotSources(project.dir)
+      const missed = changedSources(session.seen, now).map((file) => relative(project.dir, file))
+      if (!missed.length) continue
+      status(
+        `zig build --watch did not rebuild ${session.target.id} after a change to ${missed.slice(0, 3).join(', ')}${missed.length > 3 ? ', ...' : ''}; restarting it`,
+      )
+      child.restarting = true
+      killTree(child)
+    }
+  }
+
   function watchFiles() {
     if (sources || stopping) return
     sources = watchSources(project.dir, (file) => {
+      checkSoon()
       changed.add(relative(project.dir, file))
       clearTimeout(debounce)
       debounce = setTimeout(() => {
@@ -416,10 +543,7 @@ export function watch(options) {
         for (const session of due) {
           if (session.waiting) {
             session.waiting = false
-            session.start = Date.now()
-            session.lines = []
-            status(`building ${session.target.id}`)
-            spawnZig(session, true)
+            watchWithZig(session)
           } else {
             rebuild(session)
           }
@@ -432,17 +556,27 @@ export function watch(options) {
     if (stopping) return stopped
     stopping = true
     clearTimeout(debounce)
+    clearTimeout(grace)
     sources?.close()
-    for (const session of sessions) session.child?.kill()
+    const closed = sessions.map((session) => {
+      const child = session.child
+      if (!child || child.exitCode !== null || child.signalCode !== null) return null
+      const done = new Promise((resolve) => child.once('close', resolve))
+      killTree(child)
+      return done
+    })
     await runner.stop()
-    await Promise.all(
-      sessions.map((session) =>
-        session.child && session.child.exitCode === null ? new Promise((done) => session.child.once('close', done)) : null,
-      ),
-    )
-    for (const session of sessions) rmSync(session.prefix, { recursive: true, force: true })
-    process.off('SIGINT', onSignal)
-    process.off('SIGTERM', onSignal)
+    await Promise.all(closed)
+    for (const session of sessions) {
+      try {
+        // (Windows may hold a file a moment after its process ended.)
+        rmSync(session.prefix, { recursive: true, force: true, maxRetries: 5 })
+      } catch (err) {
+        status(`could not remove ${relative(project.dir, session.prefix)}: ${err.message}`)
+      }
+    }
+    for (const signal of SIGNALS) process.off(signal, onSignal)
+    process.off('disconnect', onDisconnect)
     console.log('napi-zig: stopped watching')
     resolveStopped()
     return stopped
@@ -454,22 +588,24 @@ export function watch(options) {
     if (++signals > 1) process.exit(130)
     stop()
   }
-  process.on('SIGINT', onSignal)
-  process.on('SIGTERM', onSignal)
+  for (const signal of SIGNALS) process.on(signal, onSignal)
+  // Started with an IPC channel (child_process.fork): the parent ending it
+  // stops the watch too. It is also the way to stop it where no signal can
+  // be sent to a process (Windows: kill() terminates it at once).
+  function onDisconnect() {
+    stop()
+  }
+  if (process.channel) process.once('disconnect', onDisconnect)
 
   const how = useZigWatch ? 'zig build --watch' : "fs.watch on the project's files"
   console.log(
     `napi-zig: watching ${project.addonName} for ${targets.map((t) => t.id).join(', ')} (${how}, experimental); Ctrl+C to stop`,
   )
   for (const session of sessions) {
-    if (session.mode === 'zig') {
-      session.start = Date.now()
-      status(`building ${session.target.id}`)
-      spawnZig(session, true)
-    } else {
-      rebuild(session)
-    }
+    if (session.mode === 'zig') watchWithZig(session)
+    else rebuild(session)
   }
-  if (!useZigWatch) watchFiles()
+  // Both modes: in zig mode it catches the changes zig misses.
+  watchFiles()
   return { stop, stopped }
 }

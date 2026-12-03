@@ -14,20 +14,39 @@ import { run } from './exec.mjs'
  * JavaScript entry point (`NAPI_ZIG_NPM=path/to/npm-cli.js`, or the npm that
  * ships next to the running node) is started with this node; only as a last
  * resort does Windows go through the shell, with every argument quoted.
+ * npm runs in `npmEnv()`.
  */
 export function npmCommand(args) {
   const isScript = (file) => /\.[cm]?js$/i.test(file)
+  const env = npmEnv()
   const override = process.env.NAPI_ZIG_NPM
   if (override) {
-    return isScript(override) ? [process.execPath, [override, ...args], {}] : [override, args, {}]
+    return isScript(override) ? [process.execPath, [override, ...args], { env }] : [override, args, { env }]
   }
-  if (process.platform !== 'win32') return ['npm', args, {}]
+  if (process.platform !== 'win32') return ['npm', args, { env }]
   const bundled = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')
-  if (existsSync(bundled)) return [process.execPath, [bundled, ...args], {}]
+  if (existsSync(bundled)) return [process.execPath, [bundled, ...args], { env }]
   for (const arg of args) {
     if (/["%^&|<>!\r\n]/.test(arg)) throw new Error(`cannot pass ${JSON.stringify(arg)} to npm.cmd safely`)
   }
-  return ['npm.cmd', args.map((arg) => `"${arg}"`), { shell: true }]
+  return ['npm.cmd', args.map((arg) => `"${arg}"`), { shell: true, env }]
+}
+
+/**
+ * The environment npm runs in: this one, without the registry Yarn 1 puts
+ * in it. Under `yarn napi-zig publish` (or `yarn release`), Yarn 1 sets
+ * `npm_config_registry=https://registry.yarnpkg.com`, its mirror of npm's
+ * registry, which overrides the registry of every .npmrc: npm would
+ * publish there, without the token .npmrc has for registry.npmjs.org (what
+ * actions/setup-node's `registry-url` writes). A registry chosen any other
+ * way is kept. (1.20)
+ */
+export function npmEnv(env = process.env) {
+  const result = { ...env }
+  for (const key of Object.keys(result)) {
+    if (key.toLowerCase() === 'npm_config_registry' && /^https?:\/\/registry\.yarnpkg\.com\/?$/i.test(result[key])) delete result[key]
+  }
+  return result
 }
 
 /**
@@ -88,6 +107,28 @@ export function publishPlan(project) {
 }
 
 /**
+ * `--provenance`: the npm registry rejects a provenance statement (E422,
+ * after the upload) for a package whose package.json has no "repository"
+ * matching the GitHub repository it is published from. Every package must
+ * name one before anything is published. (1.20)
+ */
+function checkProvenance(project, dirs) {
+  const missing = dirs
+    .map((dir) => JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')))
+    .filter((manifest) => !(typeof manifest.repository === 'string' ? manifest.repository : manifest.repository?.url))
+    .map((manifest) => manifest.name)
+  if (!missing.length) return
+  const repository = process.env.GITHUB_REPOSITORY ?? '<owner>/<repo>'
+  const main = missing.includes(project.pkg.name)
+  throw new Error(
+    `--provenance: npm only accepts provenance for a package whose "repository" is the repository it is published from; ` +
+      `${missing.join(', ')} name${missing.length === 1 ? 's' : ''} none. ` +
+      (main ? `Add "repository": "github:${repository}" to package.json, then run ` : 'Run ') +
+      `"napi-zig artifacts" to copy it into npm/.`,
+  )
+}
+
+/**
  * Whether `name@version` is already on the registry, asked with `npm view`
  * in `cwd` (so that npm reads the same configuration as `npm publish`
  * there). "Not found" (E404: no such package yet) is false; any other
@@ -129,6 +170,7 @@ export function isPublished(name, version, { cwd, registry } = {}) {
 export function publish(options) {
   const project = loadProject(resolve(options.cwd ?? '.'))
   const dirs = publishPlan(project)
+  if (options.provenance) checkProvenance(project, dirs)
 
   const args = ['publish', '--access', options.access ?? 'public']
   if (options.tag) args.push('--tag', options.tag)

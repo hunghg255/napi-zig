@@ -30,7 +30,7 @@ every target.
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon
 cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.19.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.20.0
 npm install
 ```
 
@@ -224,8 +224,9 @@ npx napi-zig publish            # platform packages first, the main package last
 `npm run release` does all three steps. In practice you let CI do it: the
 generated `.github/workflows/ci.yml` builds every target on one Linux
 runner, tests the binaries on Linux, macOS and Windows with Node.js 20, 22
-and 24, and publishes when you push a `v*` tag (it needs an npm automation token
-in the `NPM_TOKEN` repository secret, and publishes with `--provenance`).
+and 24, and publishes when you push a `v*` tag (it needs an npm access token
+that can publish, a granular access token, in the `NPM_TOKEN` repository
+secret, and publishes with `--provenance`).
 
 ```sh
 npm version patch          # its "version" script, napi-zig version, keeps npm/ in step
@@ -238,7 +239,7 @@ The CLI only drives `zig build`. To add an addon to an existing Zig
 project, fetch the package and call `addAddon` from `build.zig`:
 
 ```sh
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.19.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.20.0
 ```
 
 ```zig

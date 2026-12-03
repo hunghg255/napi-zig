@@ -120,6 +120,26 @@ pub const Held = struct {
 /// thread gives itself back to the pool after 128 steps in a row, so that
 /// work queued behind it gets its turn. Not on WebAssembly (there `run` is
 /// used).
+///
+/// Other callbacks get their turns (1.20). Node.js runs the posts of a
+/// thread-safe function in a loop for as long as new ones come in while it
+/// runs them (up to 1000 in a row; Bun without a limit). A lane whose
+/// next step is handed over while its result is being delivered - read-
+/// ahead, a duplex's two sides, several lanes at once - kept the JS thread
+/// in that loop, and timers, `setImmediate` and I/O callbacks (a file
+/// system call's, a socket's) waited. So each env has a second thread-safe
+/// function, made before the first, for results that are to reach JS after
+/// a turn of the event loop: libuv checks its async handles in the order
+/// they were made, so a post there made while the first one's loop runs
+/// waits for the next turn; Bun queues each post behind the tasks queued
+/// before it. Once results have come in a row for half of `burst_ns`, the
+/// JS thread posts a marker there; if it is not back when they have
+/// come for `burst_ns`, the loop has not turned, and the next result of
+/// each lane goes there as well, which ends the loop (nothing more comes
+/// in for it). Results that come with turns of the loop between them are
+/// not held up. A pool thread whose result waits for a turn waits for the
+/// next step as usual, but not getting it in time does not count as a wait
+/// in vain (the turn took the time, not the consumer).
 pub const Lane = struct {
     vtable: *const VTable,
     state: std.atomic.Value(u8) = .init(idle),
@@ -127,9 +147,12 @@ pub const Lane = struct {
     /// wait in vain sets (pool threads only, one at a time).
     skip: u8 = 0,
     backoff: u8 = 0,
-    /// The env's thread-safe function for results, and the env's serial
-    /// (set by the first `start`).
-    tsfn: c.napi_threadsafe_function = null,
+    /// The step's result is to reach JS after a turn of the event loop
+    /// (set by the JS thread before it hands the step over).
+    after_turn: bool = false,
+    /// The env's thread-safe functions for results (its `step_tsfns`), and
+    /// the env's serial (set by the first `start`).
+    tsfns: ?*const [2]c.napi_threadsafe_function = null,
     serial: u32 = 0,
 
     pub const VTable = struct {
@@ -161,6 +184,21 @@ pub const Lane = struct {
     /// Steps one pool job runs at most before it gives its thread back.
     const max_steps: u32 = 128;
 
+    /// How long results may come in a row before the event loop gets a
+    /// turn (see `Lane`). Shorter gives other callbacks more turns and
+    /// costs several lanes at once more of their speed (bench/README.md).
+    const burst_ns = 100 * std.time.ns_per_us;
+
+    /// Per JS thread, that is per event loop: when the first result since
+    /// the last turn came (0: none since), whether the marker is on its
+    /// way, and whether the next results wait for a turn.
+    threadlocal var burst_start: i96 = 0;
+    threadlocal var marker_out: bool = false;
+    threadlocal var turn_due: bool = false;
+    /// The marker's data (a pointer no job has).
+    var marker_target: u8 = 0;
+    const marker: *anyopaque = &marker_target;
+
     /// How many pool threads may wait at once (0xff: not known yet):
     /// 2, or 1 with two CPUs, 0 with one.
     var max_lingering: std.atomic.Value(u8) = .init(0xff);
@@ -174,8 +212,9 @@ pub const Lane = struct {
     /// nothing runs.
     pub fn start(lane: *Lane, env: Env) Error!void {
         comptime std.debug.assert(enabled);
+        lane.after_turn = turn_due;
         if (lane.state.cmpxchgStrong(lingering, handed, .acq_rel, .monotonic) == null) return;
-        if (lane.tsfn == null) try lane.setUp(env);
+        if (lane.tsfns == null) try lane.setUp(env);
         const job = try config.allocator.create(Job);
         job.* = .{ .lane = lane };
         errdefer config.allocator.destroy(job);
@@ -190,16 +229,19 @@ pub const Lane = struct {
 
     fn setUp(lane: *Lane, env: Env) Error!void {
         const data = try env.instanceData();
-        if (data.step_tsfn == null) {
-            const name = try env.createString("napi-zig:step");
-            var tsfn: c.napi_threadsafe_function = null;
-            try env.check(c.napi_create_threadsafe_function(env.raw, null, null, name, 0, 1, null, null, null, &dispatch, &tsfn));
-            // A pool job keeps the event loop alive while it may post (it
-            // posts before it ends).
-            _ = c.napi_unref_threadsafe_function(env.raw, tsfn);
-            data.step_tsfn = tsfn;
+        // (The one for results after a turn first: see `Lane`.)
+        inline for (.{ .{ 1, &dispatchAfterTurn }, .{ 0, &dispatch } }) |entry| {
+            if (data.step_tsfns[entry[0]] == null) {
+                const name = try env.createString("napi-zig:step");
+                var tsfn: c.napi_threadsafe_function = null;
+                try env.check(c.napi_create_threadsafe_function(env.raw, null, null, name, 0, 1, null, null, null, entry[1], &tsfn));
+                // A pool job keeps the event loop alive while it may post
+                // (it posts before it ends).
+                _ = c.napi_unref_threadsafe_function(env.raw, tsfn);
+                data.step_tsfns[entry[0]] = tsfn;
+            }
         }
-        lane.tsfn = data.step_tsfn;
+        lane.tsfns = &data.step_tsfns;
         lane.serial = data.serial;
     }
 
@@ -214,7 +256,42 @@ pub const Lane = struct {
             return;
         }
         job.delivered += 1;
-        job.lane.vtable.deliver(job.lane, .{ .raw = raw_env }, true);
+        const lane = job.lane;
+        const now = std.Io.Timestamp.now(std.Io.Threaded.global_single_threaded.io(), .awake).nanoseconds;
+        if (burst_start == 0) {
+            burst_start = now;
+        } else if (!turn_due) {
+            const elapsed = now - burst_start;
+            if (!marker_out) {
+                if (elapsed >= burst_ns / 2) marker_out = postMarker(lane);
+            } else if (elapsed >= burst_ns) {
+                turn_due = true;
+            }
+        }
+        lane.vtable.deliver(lane, .{ .raw = raw_env }, true);
+    }
+
+    /// JS thread: posts the marker (see `Lane`). False if the env is
+    /// going away: a host may still run a dispatch while it tears the env
+    /// down, and a post then may use a thread-safe function it has freed
+    /// (Bun 1.4.5 crashed in about one run in 7 of env_lifetime.test.mjs
+    /// without this check, in none of 120 with it).
+    fn postMarker(lane: *Lane) bool {
+        if (!env_mod.live.enter(lane.serial)) return false;
+        defer env_mod.live.leave(lane.serial);
+        return c.napi_call_threadsafe_function(lane.tsfns.?[1], marker, .nonblocking) == .ok;
+    }
+
+    /// JS thread: the marker or a result posted to come after a
+    /// turn of the event loop, which it has had: the next results go the
+    /// short way again.
+    fn dispatchAfterTurn(raw_env: c.napi_env, js: c.napi_value, context: ?*anyopaque, data: ?*anyopaque) callconv(.c) void {
+        if (raw_env != null) {
+            burst_start = 0;
+            marker_out = false;
+            turn_due = false;
+        }
+        if (data != marker) dispatch(raw_env, js, context, data);
     }
 
     /// Pool thread: whether to wait for the next step after this one.
@@ -242,16 +319,18 @@ pub const Lane = struct {
 
     /// Pool thread: posts the result of the step just run (for `job`'s
     /// dispatch, which may touch the job: this does not).
-    fn post(lane: *Lane, job: *Job) bool {
+    fn post(lane: *Lane, job: *Job, after_turn: bool) bool {
         // (The env may be tearing down right now, on its own thread.)
         if (!env_mod.live.enter(lane.serial)) return false;
         defer env_mod.live.leave(lane.serial);
-        return c.napi_call_threadsafe_function(lane.tsfn, job, .nonblocking) == .ok;
+        return c.napi_call_threadsafe_function(lane.tsfns.?[@intFromBool(after_turn)], job, .nonblocking) == .ok;
     }
 
     /// Pool thread, state `lingering`: waits for a step. False if none
-    /// came in time (the lane is `idle` again).
-    fn awaitStep(lane: *Lane) bool {
+    /// came in time (the lane is `idle` again). `after_turn`: the result
+    /// waits for a turn of the event loop, so a wait in vain is not the
+    /// consumer's (no back-off).
+    fn awaitStep(lane: *Lane, after_turn: bool) bool {
         const io = std.Io.Threaded.global_single_threaded.io();
         const deadline = std.Io.Timestamp.now(io, .awake).nanoseconds + linger_ns;
         var spins: u32 = 0;
@@ -261,8 +340,10 @@ pub const Lane = struct {
             if (spins % 64 != 0 or std.Io.Timestamp.now(io, .awake).nanoseconds < deadline) continue;
             // In vain: the next steps do not wait (set before the lane is
             // given back, for the next pool job to see).
-            lane.backoff = if (lane.backoff == 0) 1 else @min(lane.backoff *| 2, max_backoff);
-            lane.skip = lane.backoff;
+            if (!after_turn) {
+                lane.backoff = if (lane.backoff == 0) 1 else @min(lane.backoff *| 2, max_backoff);
+                lane.skip = lane.backoff;
+            }
             if (lane.state.cmpxchgStrong(lingering, idle, .release, .acquire) == null) return false;
             break; // (handed over just now)
         }
@@ -316,10 +397,11 @@ pub const Lane = struct {
                 if (!more or steps == max_steps or !lane.shouldLinger(&slot)) break;
                 lane.state.store(lingering, .release);
                 // (Nobody can hand a step over before this one's result
-                // is in.)
-                if (!post(lane, job)) break; // (the env is going away)
+                // is in, nor set up the next one: read before the post.)
+                const after_turn = lane.after_turn;
+                if (!post(lane, job, after_turn)) break; // (the env is going away)
                 posted += 1;
-                if (!lane.awaitStep()) return;
+                if (!lane.awaitStep(after_turn)) return;
             }
             lane.state.store(idle, .release);
             job.owes = true;

@@ -106,7 +106,7 @@ xem [docs/API.md](docs/API.md#supported-versions)).
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon
 cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.19.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.20.0
 npm install
 npm run build        # -> my-addon.<platform>.node + index.d.ts
 npm test
@@ -122,7 +122,7 @@ nghiệm; xem [cli/README.md](cli/README.md#starting-points)).
 ### Tự cấu hình
 
 ```sh
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.19.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.20.0
 ```
 
 `build.zig`:
@@ -1205,6 +1205,14 @@ và bản trình duyệt của gói wasm. Lịch sử thay đổi:
 
 ## Lộ trình
 
+1.20: async iterator và stream nhanh nhường lượt cho event loop - `fs.stat`
+chạy cạnh chúng được nhiều lượt hơn 1.19 (khoảng 1,2-2,3 lần), vòng lặp đơn
+giữ nguyên tốc độ (`bench/fairness.mjs`); `napi-zig build --watch` không còn bỏ
+lỡ thay đổi mà watcher của Zig bỏ qua (macOS, đôi khi Linux) và chạy trên
+Windows; workflow `napi-zig new` sinh ra được chạy thật trong CI (7 biến thể,
+Windows/macOS/arm, actionlint); sửa `napi-zig publish` dưới Yarn 1 và job
+publish được sinh ra lỗi ở tag đầu tiên.
+
 1.19: `napi.Sink` / `napi.Duplex` (và transform qua `pipeThrough`) dùng
 cùng cơ chế với 1.18: ghi vào sink nhanh khoảng 10 lần, transform khoảng 9
 lần, duplex đồng thời khoảng 5 lần (Node.js); bảng benchmark chạy lại toàn bộ,
@@ -1461,7 +1469,7 @@ Quick start:
 
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon && cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.19.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.20.0
 npm install && npm run build && npm test
 ```
 
@@ -1565,7 +1573,16 @@ are copies (written back when the call returns), Node-API errors name only
 the status, and each load is a separate instance (see
 [docs/API.md](docs/API.md#webassembly)).
 
-**Roadmap.** Done in 1.19: `napi.Sink` / `napi.Duplex` steps (and
+**Roadmap.** Done in 1.20: fast async iterators and streams leave the
+event loop its turns - an `fs.stat` loop next to them gets about 1.2-2.3x
+the turns it got in 1.19, while single loops keep their speed
+(`bench/fairness.mjs`); `napi-zig build --watch` no longer misses changes
+Zig's watcher skips (macOS, sometimes Linux) and works on Windows; the
+workflow `napi-zig new` generates runs in real CI (seven variants, Windows,
+macOS, arm, actionlint); fixed `napi-zig publish` under Yarn 1 and the
+generated publish job failing on its first tag.
+
+Done in 1.19: `napi.Sink` / `napi.Duplex` steps (and
 transforms through `pipeThrough`) use the 1.18 lane: a sink write loop is
 about 10x faster, a transform about 9x, a concurrent duplex about 5x
 (Node.js); the benchmark tables are regenerated in full, with a Streams

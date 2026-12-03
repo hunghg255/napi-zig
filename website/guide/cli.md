@@ -185,9 +185,17 @@ napi-zig: [10:42:15] build failed: linux-x64-gnu (0.1s): src/lib.zig:6:18: error
 - Where Zig's watcher cannot run (Linux before 5.17, say), the CLI watches
   the project's own `*.zig`, `*.zon` and C files with `fs.watch` and runs
   a plain `zig build` per change (`NAPI_ZIG_WATCH=node` forces this).
-- Tested on Linux and macOS; not yet on Windows. On macOS Zig's watcher
-  can miss a save that lands the moment a failed build ends; save again
-  if nothing rebuilds.
+- Zig's watcher can miss a change (on macOS it does not listen while a
+  build runs, nor for a moment after one ends). The CLI watches the same
+  project files itself (1.20): when Zig has not rebuilt 1.5 s after one of
+  them changed, it says so and restarts `zig build --watch`, which builds
+  the files as they are. A change Zig saw never causes a restart; one to a
+  file the build does not read (a `.zig` file no step uses) costs a restart
+  and a build with nothing to do.
+- Stopped by Ctrl+C or SIGTERM (Ctrl+Break on Windows), or, when started
+  from Node.js with an IPC channel (`child_process.fork`), by the parent
+  disconnecting it - the way to stop it from a script on Windows.
+- CI runs it on Linux, macOS and Windows.
 
 ### Checking the setup
 
@@ -289,7 +297,13 @@ good default:
    macOS runners;
 3. **publish** (on a `v*` tag): `napi-zig artifacts` and
    `napi-zig publish --provenance`, with an npm token in the `NPM_TOKEN`
-   secret.
+   secret. npm only accepts the provenance of a package whose
+   `"repository"` is the repository it is published from: from 1.20 the
+   job names its own repository in package.json when that has none.
+
+From 1.20 this repository's CI runs the generated workflow for real -
+the default and each `new` option, on every OS it tests on - so what it
+generates is known to work on GitHub Actions.
 
 From 1.19 the test matrix follows `napi.targets` (`--targets`): only the
 runners that can run a listed binary, every OS when a wasm target can

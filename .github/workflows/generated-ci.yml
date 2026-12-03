@@ -1,0 +1,159 @@
+# The workflow `napi-zig new` writes into a new project, run for real
+# (1.20). For each variant - the npm default, pnpm, Yarn 1, Yarn 4, Bun,
+# --wasm --threads, a --targets list with cross targets - the project is
+# generated with this checkout's CLI and napi-zig, and
+# tools/run-generated-ci.mjs runs its .github/workflows/ci.yml: the build
+# job (every target, from Linux), the test job's combinations for this
+# runner, and the publish job as a dry run. The workflow is linted with
+# actionlint first, and every runs-on must be a GitHub-hosted runner.
+#
+# The test job also runs on the other systems, with the binaries the
+# Linux job built (as in the generated workflow): the os job below.
+name: Generated CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  ZIG_VERSION: 0.17.1
+  BUN_VERSION: 1.4.5
+  ACTIONLINT_VERSION: 1.7.12
+  # sha256 of actionlint_<version>_linux_amd64.tar.gz (its checksums.txt).
+  ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+
+jobs:
+  # This repository's own workflows.
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: actionlint
+        run: |
+          file="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$file" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$file"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$file" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/actionlint"
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP/actionlint" actionlint
+          echo "ACTIONLINT=$RUNNER_TEMP/actionlint/actionlint" >> "$GITHUB_ENV"
+      - run: '"$ACTIONLINT" -no-color'
+
+  # Every job of the generated workflow, on ubuntu-latest (where its build
+  # and publish jobs run).
+  generated:
+    name: generated (${{ matrix.variant }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [npm, pnpm, yarn, yarn-berry, bun, wasm-threads, targets]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # What the generated workflow sets up (the runner checks the versions).
+      - uses: pnpm/action-setup@v4
+        if: matrix.variant == 'pnpm' || matrix.variant == 'targets'
+        with:
+          version: 10
+      - uses: oven-sh/setup-bun@v2
+        if: matrix.variant == 'bun'
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: actionlint
+        run: |
+          file="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$file" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$file"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$file" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/actionlint"
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP/actionlint" actionlint
+          echo "ACTIONLINT=$RUNNER_TEMP/actionlint/actionlint" >> "$GITHUB_ENV"
+      - name: Generate the project and run its workflow
+        run: node tools/run-generated-ci.mjs ${{ matrix.variant }} --work "$RUNNER_TEMP/generated"
+      # The binaries the build job uploaded, for the os job.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generated-${{ matrix.variant }}
+          path: ${{ runner.temp }}/generated/artifacts
+          if-no-files-found: error
+          retention-days: 1
+
+  # The generated test job on the other runners its matrix names, with the
+  # binaries of the generated build job above. On macOS also an x64
+  # Node.js under Rosetta 2, which loads the darwin-x64 binary.
+  os:
+    name: generated (${{ matrix.variant }}, ${{ matrix.os }}, node ${{ matrix.node }}${{ matrix.arch && format(', {0}', matrix.arch) || '' }})
+    needs: generated
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            variant: npm
+            node: 22
+          - os: windows-latest
+            variant: yarn
+            node: 24
+          - os: windows-latest
+            variant: bun
+            node: 22
+          # (No Windows binary: the wasm build stands in.)
+          - os: windows-latest
+            variant: targets
+            node: 22
+          - os: macos-latest
+            variant: npm
+            node: 22
+          - os: macos-latest
+            variant: npm
+            node: 22
+            arch: x64
+          - os: macos-latest
+            variant: wasm-threads
+            node: 24
+          - os: macos-latest
+            variant: targets
+            node: 22
+            arch: x64
+          - os: ubuntu-24.04-arm
+            variant: npm
+            node: 22
+          # (The oldest Node.js of the generated matrix.)
+          - os: ubuntu-latest
+            variant: npm
+            node: 20
+          - os: ubuntu-latest
+            variant: wasm-threads
+            node: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          architecture: ${{ matrix.arch }}
+      - uses: pnpm/action-setup@v4
+        if: matrix.variant == 'pnpm' || matrix.variant == 'targets'
+        with:
+          version: 10
+      - uses: oven-sh/setup-bun@v2
+        if: matrix.variant == 'bun'
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: generated-${{ matrix.variant }}
+          path: ${{ runner.temp }}/generated/artifacts
+      - name: Generate the project and run its test job
+        run: node tools/run-generated-ci.mjs ${{ matrix.variant }} --jobs test --os ${{ matrix.os }} --work "${{ runner.temp }}/generated"
