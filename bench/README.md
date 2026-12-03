@@ -309,6 +309,45 @@ noise line under each table). Under Node.js:
   8x faster), next to four 2.0k (7.1k); next to a transform 21.7k
   (14.7k), next to four 4.2k (7.1k). For comparison, a plain-JS
   `WritableStream` write loop leaves it none.
+- **Turns for the rest of the event loop** (1.20). `bench/fairness.mjs`
+  runs an `fs.stat` loop (one call at a time, so its rate counts the
+  turns of the event loop it gets) next to 1 and 4 loops over an iterator
+  or stream of the bench addon (batches of 100 items; 2 for `echo`,
+  whose 4 would need more pool threads than there are) and loads several
+  builds into one process, measured in alternation. A lane's results
+  reach JS through a thread-safe function whose posts Node.js runs in a
+  loop while new ones come in (up to 1000), so where the next step is
+  handed over during the delivery - read-ahead, a duplex, several lanes -
+  the loop rarely turned. 1.20 holds the next results for a turn once
+  they have come for 100 us without one (ARCHITECTURE.md item 35). 1.18,
+  1.19 and 1.20 builds, 21 rounds of 150 ms each, medians, items/s and
+  `fs.stat` calls/s next to them, Node.js 22 (4-core VM):
+
+  | case | 1.18 | 1.19 | 1.20 |
+  | --- | --- | --- | --- |
+  | `rangeStream` x1 | 120.3k / 4.0k | 124.9k / 4.0k | 107.5k / 8.0k |
+  | `rangeStream` x4 | 118.1k / 1.9k | 112.6k / 1.7k | 82.4k / 3.8k |
+  | `range` x4 | 167.9k / 9.7k | 177.8k / 9.2k | 179.0k / 10.3k |
+  | `RangeGen` x4 | 200.5k / 9.1k | 232.9k / 9.4k | 204.7k / 10.6k |
+  | `tally` x1 | 22.7k / 23.0k | 57.2k / 39.0k | 67.7k / 34.2k |
+  | `tally` x4 | 35.9k / 9.1k | 75.5k / 4.4k | 81.6k / 5.4k |
+  | `doubler` x4 | 12.6k / 9.5k | 39.9k / 5.3k | 39.9k / 6.3k |
+  | `echo` x1 | 13.5k / 13.7k | 50.0k / 3.3k | 49.7k / 7.5k |
+  | `echo` x2 | 18.7k / 9.5k | 40.5k / 4.2k | 33.8k / 7.2k |
+
+  `fs.stat` alone: 30k/s. Under Bun 1.4.5 (whose loop has no limit of
+  its own): `tally` x4 253.2k / 8.0k -> 240.5k / 11.4k, `doubler` x4
+  61.5k / 11.0k -> 58.7k / 14.4k, `echo` x1 92.4k / 11.0k -> 84.3k /
+  14.9k, `rangeStream` x4 195.4k / 5.9k -> 168.9k / 8.9k. A single loop
+  whose results the event loop already turns between (`range`, `tally`,
+  `doubler` x1) loses nothing; several lanes at once pay with idle pool
+  threads while their results wait for the turn. The 100 us are a
+  compromise: in the same kind of runs 50 us gave `tally` x4 6.6k and
+  `echo` x2 7.8k calls/s for 24% and 29% fewer items than 1.19; 1.18's
+  rates there came with 2-3x fewer items. Holding a pool thread through
+  the turn (waiting up to 250 us instead of 50) cost 4 lanes another
+  5-14%. The JS-only `WritableStream` loop still leaves
+  `fs.stat` no turn at all.
 - **Generator classes** (napi-zig only). A sync generator class
   (`for (new CountGen(1000))`) and `napi.Iterator` (`countTo`) are a tie,
   about 4M items/s under Node.js 22. Until 1.17 `napi.Iterator` was about

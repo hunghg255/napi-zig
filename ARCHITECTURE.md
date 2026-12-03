@@ -603,6 +603,49 @@ pub fn declarations(gpa, comptime Root: type, source: ?*const SourceInfo) ![]u8
     read that finds nothing more), so it gained most: about 9x items per
     second through `pipeThrough` under Node.js (bench/README.md).
 
+    1.20 gives the rest of the event loop its turns. Node.js runs the posts
+    of a thread-safe function in a loop for as long as new ones come in
+    while it runs them (`Dispatch` in src/node_api.cc: up to 1000 in a row,
+    each call with its own callback scope, so the microtasks a result
+    resolves run - and hand the next step over - before the loop checks for
+    more); Bun's loop has no limit. A lane whose next step is handed over
+    while its result is delivered - read-ahead, a transform, a duplex's two
+    sides, several lanes at once - kept the JS thread in that loop, so
+    timers, `setImmediate` and I/O callbacks (a file system call completes
+    through libuv's own async handle, a socket through epoll) waited: next
+    to two concurrent duplexes an `fs.stat` loop got 4.2k calls/s, against
+    9.5k with 1.18 (7.2k now). Each env now has a second thread-safe
+    function (`step_tsfns[1]`), made before the first. libuv runs the async
+    handles that have been signalled in the order they were made, in one
+    pass per turn of the loop, so a post there made while the first one's
+    loop runs waits for the next turn; Bun queues each post as a task behind
+    those queued before it (its file system callbacks come as such tasks; in
+    our measurements its `setImmediate` gained little). On the JS thread a
+    result notes when the run it belongs to started; after half of
+    `burst_ns` (100 us) an empty marker is posted through the second
+    function, and if results still come at `burst_ns` without the marker
+    having come back, the loop has not turned: every lane's next result goes
+    through the second function too (`after_turn`, read by the pool thread
+    before it posts), nothing more comes in for the first, and its loop
+    ends. Whatever was ready runs, then the held results, which start a new
+    run. When the loop turns by itself between results (a consumer that
+    awaits I/O, one lane whose next step comes only after the loop checked
+    for more), the marker comes back at the next turn and starts a new run:
+    no result is held up, so a single write loop or `for await` over a plain
+    iterator keeps its speed, at the cost of a marker per 50 us. The cost
+    falls on several fast lanes at once, whose pool threads idle while their
+    results wait for the turn (bench/README.md: up to about a quarter of
+    their items per second under Node.js, a seventh under Bun). A pool
+    thread whose result waits for a turn waits for its next step as usual
+    (spinning longer through the turn cost more than it saved: the spinning
+    threads take the CPUs the turn's other work needs), and a wait in vain
+    there does not count towards the back-off. The state is per JS thread
+    (`threadlocal`), which is per event loop; per result it costs a clock
+    read (a vDSO call on Linux). The JS thread posts the marker between
+    `live.enter` and `live.leave`, as a pool thread posts a result: a host
+    may still run a dispatch while it tears the env down (Bun 1.4.5 crashed
+    now and then in env_lifetime.test.mjs without that).
+
 ## Lifetimes
 
 | Thing | Lives until |

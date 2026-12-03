@@ -1,6 +1,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
+import { stat } from 'node:fs'
 import { addon, eventually, gc, runtime } from '../load.mjs'
 
 async function collectUntil(condition) {
@@ -245,5 +246,59 @@ describe('deinit runs once the iteration is over (1.15)', () => {
     for (let round = 0; round < (runtime === 'bun' ? 5 : 1) && !released; round++) released = await collectUntil(enough)
     assert.ok(released, `deinits: ${addon.probeDeinits() - base} of 15`)
     assert.ok(addon.probeDeinits() - base <= 15)
+  })
+})
+
+describe('other callbacks get turns while results come fast (1.20)', () => {
+  // A pool thread that serves the next step at once (1.18, 1.19) posts the
+  // results through a thread-safe function, whose posts Node.js runs in a
+  // loop for as long as new ones come in (up to 1000; Bun without a
+  // limit): fast iterators and streams kept the JS thread there while
+  // timers, setImmediate and file system callbacks waited. They now get a
+  // turn at least every 100 us or so of results. The bounds are far
+  // beyond that - a loop of a few calls at a time, item counts in the
+  // millions - so that a slow or busy machine passes: this checks that
+  // the others are not starved, not how often they run.
+  test('timers, setImmediate and fs callbacks run next to fast iterators and a duplex', { timeout: 120_000 }, async () => {
+    const wanted = 25
+    const counts = { immediate: 0, timeout: 0, stat: 0 }
+    const enough = () => Object.values(counts).every((n) => n >= wanted)
+    let on = true
+    const immediate = () => { if (on) { counts.immediate++; setImmediate(immediate) } }
+    const timeout = () => { if (on) { counts.timeout++; setTimeout(timeout, 0) } }
+    const fsLoop = () => { if (on) stat(import.meta.dirname, (err) => { assert.ifError(err); counts.stat++; fsLoop() }) }
+    immediate()
+    timeout()
+    fsLoop()
+
+    // Producers that never wait for the consumer: four plain iterators
+    // (more than the pool threads that may wait for a step), one reading
+    // ahead and a duplex whose sides run at once.
+    const limit = 2_000_000
+    let items = 0
+    const until = async (iterable) => {
+      for await (const _ of iterable) {
+        if (enough() || items >= limit) break
+        items++
+      }
+    }
+    const { readable, writable } = addon.pipe(8)
+    const writer = writable.getWriter()
+    const writing = (async () => {
+      while (!enough() && items < limit) await writer.write('x')
+      await writer.close()
+    })()
+    // (The readable side reads to the end the writer makes.)
+    const reading = (async () => {
+      for await (const _ of readable) items++
+    })()
+    await Promise.all([
+      ...Array.from({ length: 4 }, () => until(addon.countTo(4_000_000_000, 0))),
+      until(addon.countTo(4_000_000_000, 8)),
+      reading,
+      writing,
+    ])
+    on = false
+    assert.ok(enough(), `after ${items} items: ${JSON.stringify(counts)}`)
   })
 })

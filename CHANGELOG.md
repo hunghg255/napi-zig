@@ -5,6 +5,38 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
+## [Unreleased]
+
+### Changed
+
+- **Fast async iterators and streams leave the event loop its turns.**
+  Since 1.18 (iterators) and 1.19 (`napi.Sink` / `napi.Duplex`) a step's
+  result reaches JS through a thread-safe function, whose posts Node.js
+  runs in a loop for as long as new ones come in (up to 1000 in a row;
+  Bun without a limit). Where the next step was handed over while a
+  result was delivered - read-ahead, a `ReadableStream`, a transform, a
+  duplex's two sides, several streams at once - the JS thread stayed in
+  that loop, and timers, `setImmediate` and I/O callbacks waited: an
+  `fs.stat` loop next to a concurrent duplex got 3.3k calls/s (1.18:
+  13.7k). Once results have come for 100 us without a turn of the event
+  loop, the next ones now wait for one, through a second thread-safe
+  function that the loop checks before the first; the JS thread notices a
+  turn by an empty marker it posts there. Results that the loop already
+  turns between are not held up. Alternating the 1.18, 1.19 and new
+  builds in one process (bench/fairness.mjs, medians of 21 rounds;
+  bench/README.md), `fs.stat` calls/s next to one concurrent duplex 3.3k
+  -> 7.5k, two 4.2k -> 7.2k, four write loops 4.4k -> 5.4k, four
+  transforms 5.3k -> 6.3k, a `ReadableStream` 4.0k -> 8.0k under Node.js
+  22; a single write loop, transform or `for await` over a plain
+  iterator keeps its speed, several at once (or a stream reading ahead)
+  lose up to about a quarter of their items per second under Node.js and
+  up to about a seventh under Bun 1.4.5, where `fs.stat` gains 15-50%.
+  1.18's rates for `fs.stat` are not reached next to several streams:
+  those came with streams 2-3x slower. Tested in
+  `examples/async/test/async_iterator.test.mjs` (timers, `setImmediate`
+  and `fs` callbacks run while fast iterators and a duplex run).
+  Natively only: WebAssembly queues every step, as before.
+
 ## [1.19.0]
 
 ### Added
