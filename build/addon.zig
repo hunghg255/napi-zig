@@ -288,9 +288,14 @@ pub fn addAddonFrom(b: *std.Build, napi_builder: *std.Build, options: AddonOptio
         // here, without what was added to `addon.module` afterwards - a
         // `b.addTranslateC` import, include paths, C macros - so such an
         // addon failed to generate its declarations): embed.zig, as the
-        // root, puts `napi` into typegen mode.
+        // root, puts `napi` into typegen mode. The object goes into a static
+        // library: as an object file alone, with the C sources and objects
+        // of the addon's module linked into it, Zig 0.17.1 drops the Zig
+        // code's own output for WebAssembly; an archive keeps each object
+        // as it is, and the host tool finds the model in it.
         const typegen_napi = createNapiModule(b, napi_builder, .{ .typegen = true, .napi_version = options.napi_version });
-        const model = b.addObject(.{
+        const model = b.addLibrary(.{
+            .linkage = .static,
             .name = b.fmt("{s}-types", .{options.name}),
             // Zig 0.17.1's own x86_64 backend emits part of a large constant
             // as undefined bytes in object files; LLVM's output is intact.
@@ -299,9 +304,14 @@ pub fn addAddonFrom(b: *std.Build, napi_builder: *std.Build, options: AddonOptio
                 .root_source_file = napi_builder.path("src/typegen/embed.zig"),
                 .target = options.target,
                 .optimize = .debug,
-                // (Threaded wasm has no std page allocator, which even an
-                // object with only data in it would reference for panics.)
-                .single_threaded = if (is_wasm) true else null,
+                // `strip` and `single_threaded` as the addon's module, which
+                // it imports: Zig 0.17.1 crashes compiling the async example
+                // for threaded wasm with a stripped module under a root that
+                // is not. (Threaded wasm has no std page allocator, which
+                // even an object with only data in it references for panics:
+                // embed.zig supplies napi-zig's, as wasm_threads_root.zig.)
+                .strip = strip,
+                .single_threaded = if (is_wasm) !wasm_threads else null,
                 .link_libc = link_libc,
                 .imports = &.{
                     .{ .name = "napi", .module = napi_module },

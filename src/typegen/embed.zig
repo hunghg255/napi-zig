@@ -15,6 +15,17 @@
 /// Read by `napi.config.typegen`.
 pub const napi_zig_typegen_model = true;
 
+const builtin = @import("builtin");
+
+/// Threaded WebAssembly: the standard library has no page allocator there,
+/// and only the root file can supply one (as src/wasm_threads_root.zig
+/// does for the addon itself).
+pub const os = if (builtin.cpu.arch.isWasm() and !builtin.single_threaded) struct {
+    pub const heap = struct {
+        pub const page_allocator = @import("napi").wasm_heap.allocator;
+    };
+} else struct {};
+
 const typegen = @import("napi").typegen;
 const addon = @import("addon");
 
