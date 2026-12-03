@@ -223,6 +223,11 @@ pub fn range(limit: u32) napi.AsyncIterator(Range) {
     return .{ .state = .{ .limit = limit } };
 }
 
+/// `range` as a `ReadableStream` (bench/fairness.mjs).
+pub fn rangeStream(limit: u32) napi.ReadableStream(Range) {
+    return .{ .state = .{ .limit = limit } };
+}
+
 // --- streams ---------------------------------------------------------------------
 
 /// Adds up the numbers written to it.
