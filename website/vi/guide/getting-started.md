@@ -224,8 +224,8 @@ publish khi bạn push tag `v*`, kèm `--provenance`. Workflow publish bằng
 npm trusted publishing (OIDC), nên không cần lưu token nào: trên
 npmjs.com, mọi gói - gói chính và từng gói `<name>-<target>` - phải tin
 workflow `ci.yml` của repo, có cho phép "npm publish" (hoặc, với npm 11.15
-trở lên, `npm trust github <package> --repo <owner>/<repo> --file ci.yml
---allow-publish`). Gói phải có trên npm rồi mới tin được một workflow, nên
+trở lên,
+`npm trust github <package> --repo <owner>/<repo> --file ci.yml --allow-publish`). Gói phải có trên npm rồi mới tin được một workflow, nên
 phiên bản đầu tiên của mỗi gói cần publish cách khác: `npx napi-zig
 publish` từ máy bạn, hoặc một granular access token trong secret
 `NPM_TOKEN` của repo, mà job dùng cho gói nào chưa tin workflow. Xem

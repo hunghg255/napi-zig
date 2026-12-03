@@ -228,8 +228,9 @@ runner, tests the binaries on Linux, macOS and Windows with Node.js 22 and
 publishes with npm trusted publishing (OIDC), so no token is stored:
 on npmjs.com, every package - the main one and each `<name>-<target>` -
 must trust the repository's `ci.yml` workflow with "npm publish" allowed
-(or, with npm 11.15 or later, `npm trust github <package> --repo
-<owner>/<repo> --file ci.yml --allow-publish`). A package must exist
+(or, with npm 11.15 or later,
+`npm trust github <package> --repo <owner>/<repo> --file ci.yml --allow-publish`).
+A package must exist
 before it can trust a workflow, so publish each package's first version
 another way: `npx napi-zig publish` from your machine, or a granular access
 token in the `NPM_TOKEN` repository secret, which the job uses for any
