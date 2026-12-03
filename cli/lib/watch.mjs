@@ -55,7 +55,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, watch as fsWatch, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
-import { build, optimizeMode, zigBuildArgs } from './build.mjs'
+import { build, optimizeMode, writesDeclarations, zigBuildArgs } from './build.mjs'
 import { loadProject } from './project.mjs'
 import { androidLibcFile, androidNdk, binaryName, findTarget, hostTargetId } from './targets.mjs'
 import { zigExe } from './exec.mjs'
@@ -460,7 +460,9 @@ export function watch(options) {
     const dest = join(outDir, binaryName(project.addonName, session.target))
     const dts = join(session.prefix, project.dts)
     const unchanged =
-      session.ok && sameFile(produced, dest) && (!existsSync(dts) || sameFile(dts, join(outDir, project.dts)))
+      session.ok &&
+      sameFile(produced, dest) &&
+      (!existsSync(dts) || !writesDeclarations(join(outDir, project.dts)) || sameFile(dts, join(outDir, project.dts)))
     if (unchanged) {
       status(`build ok: ${session.target.id}${took}, outputs unchanged`)
       return
