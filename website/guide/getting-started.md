@@ -223,10 +223,17 @@ npx napi-zig publish            # platform packages first, the main package last
 
 `npm run release` does all three steps. In practice you let CI do it: the
 generated `.github/workflows/ci.yml` builds every target on one Linux
-runner, tests the binaries on Linux, macOS and Windows with Node.js 20, 22
-and 24, and publishes when you push a `v*` tag (it needs an npm access token
-that can publish, a granular access token, in the `NPM_TOKEN` repository
-secret, and publishes with `--provenance`).
+runner, tests the binaries on Linux, macOS and Windows with Node.js 22 and
+24, and publishes when you push a `v*` tag, with `--provenance`. It
+publishes with npm trusted publishing (OIDC), so no token is stored:
+on npmjs.com, every package - the main one and each `<name>-<target>` -
+must trust the repository's `ci.yml` workflow with "npm publish" allowed
+(or, with npm 11.15 or later, `npm trust github <package> --repo
+<owner>/<repo> --file ci.yml --allow-publish`). A package must exist
+before it can trust a workflow, so publish each package's first version
+another way: `npx napi-zig publish` from your machine, or a granular access
+token in the `NPM_TOKEN` repository secret, which the job uses for any
+package that does not trust it yet. See [CI](/guide/cli#ci).
 
 ```sh
 npm version patch          # its "version" script, napi-zig version, keeps npm/ in step

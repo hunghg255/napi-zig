@@ -5,6 +5,79 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
+## [Unreleased]
+
+### Changed
+
+- **The workflow `napi-zig new` generates publishes with npm trusted
+  publishing (OIDC).** npm restricts direct publishing with tokens that
+  bypass two-factor authentication, which is what a CI token had to be.
+  The publish job (already `id-token: write`) now runs on Node.js 24,
+  whose npm (11.5.1 or later) exchanges the job's OIDC token for a
+  short-lived publish token; `napi-zig publish` runs `npm publish` once
+  per package, so the exchange happens for each platform package and the
+  main package in turn, and each of them must trust the repository's
+  `ci.yml` on npmjs.com ("npm publish" allowed; `npm trust github` does it
+  from npm 11.15). A package must exist to trust a workflow, so a first
+  version is still published another way - from your machine, or with the
+  `NPM_TOKEN` secret, which the step still passes as `NODE_AUTH_TOKEN`
+  (empty without the secret, so npm sends no token): npm uses trusted
+  publishing for each package that trusts the workflow and the token for
+  any other. The workflow's comments, `napi-zig new`'s output, the CLI
+  README and the CI guide say how. `--provenance` stays: trusted
+  publishing makes the statement anyway (from a public repository), but
+  with it `publish` still checks that every package names its
+  `"repository"`, which trusted publishing needs as well, before anything
+  is uploaded, and a token still publishes with provenance. The publish
+  job turns off setup-node's caching (`package-manager-cache: false`), as
+  npm advises for a job that can publish. In GitHub Actions with an OIDC
+  token, `napi-zig publish` now says which npm publishes and how, and
+  warns when that npm is older than 11.5.1.
+- **The generated workflow tests on Node.js 22 and 24.** Node.js 20
+  reached its end of life in April 2026; the test matrix drops it, and the
+  build job, the publish job and the darwin-x64 job under Rosetta 2 run
+  Node.js 24. The generated package.json still sets no `engines`: the
+  addon is a Node-API 8 addon and loads on every Node.js with it (18.17
+  and later, as docs/API.md says), whichever versions its own CI runs.
+  napi-zig's CI keeps testing the framework on Node.js 20 (Linux), which
+  it still supports.
+- **The generated workflow uses the actions' current major versions**:
+  `actions/checkout@v7`, `actions/setup-node@v7`,
+  `actions/upload-artifact@v7`, `actions/download-artifact@v8` and
+  `pnpm/action-setup@v6` (from v4); `mlugg/setup-zig@v2` and
+  `oven-sh/setup-bun@v2` are current. They run on Node.js 24 (self-hosted
+  runners need Actions Runner 2.327.1 or later). For this workflow they
+  behave as before: setup-node caches by itself only for a package.json
+  naming npm as its package manager, which a new project does not;
+  upload-artifact still zips and leaves out hidden files (since 4.4), and
+  download-artifact still extracts a named artifact into its path, now
+  failing on a digest mismatch. The Generated CI workflow moves to the same
+  versions.
+- **Generated CI** (`.github/workflows/generated-ci.yml`) runs the
+  generated workflow's build and publish jobs on Node.js 24 and its test
+  job on Node.js 22 on Linux (Yarn 4 too) instead of Node.js 20.
+  `tools/run-generated-ci.mjs` gives a job with `id-token: write` what
+  GitHub gives it for OIDC, a URL to ask for an ID token, served by a
+  stand-in that hands out none: the publish job's dry run passes only if
+  npm asked it for a token for registry.npmjs.org for every package
+  `napi-zig publish` publishes (an npm too old for trusted publishing asks
+  for none). It also leaves hidden files out of uploaded artifacts, as
+  upload-artifact does, installs `npm install --global` packages into the
+  job's own directory (for real on a GitHub runner), refuses `corepack enable` with no Corepack installed
+  by the job, and refuses setup-node's automatic cache without a lockfile.
+
+### Fixed
+
+- **Yarn in the generated workflow no longer relies on the Corepack
+  bundled with Node.js**, which Node.js 25 and later no longer bundle.
+  Each job that uses Yarn installs it first (`npm install --global
+  corepack@latest`, then `corepack enable`), on Node.js 22 and 24 as well,
+  where this also replaces the bundled Corepack with the current one.
+- 1.20's entry below said npm "no longer issues automation tokens". More
+  precisely: npm's classic tokens, automation tokens among them, can no
+  longer be created and were revoked in late 2025; granular access
+  tokens, which can be set to bypass two-factor authentication, remain.
+
 ## [1.20.0]
 
 ### Added
@@ -109,7 +182,8 @@ what the version number covers.
   start, saying what to add, when a package to publish has no
   `repository`, instead of failing after the first upload attempt.
 - The generated workflow's comment asks for an npm granular access token:
-  npm no longer issues automation tokens.
+  npm's classic tokens, automation tokens among them, can no longer be
+  created (wording corrected in 1.21).
 
 ## [1.19.0]
 
