@@ -5,7 +5,7 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
-## [Unreleased]
+## [1.20.0]
 
 ### Added
 

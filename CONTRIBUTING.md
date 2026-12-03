@@ -202,7 +202,7 @@ Add a `CHANGELOG.md` entry under the next version.
    `zig fetch ...#vX.Y.Z` lines of the two `website/**/getting-started.md`
    pages, and move the `CHANGELOG.md` entries under the new version; merge
    that to `main`.
-2. Actions → **Release** → *Run workflow*, with the tag (e.g. `v1.19.0`). It
+2. Actions → **Release** → *Run workflow*, with the tag (e.g. `v1.20.0`). It
    runs the tests, checks the versions match, creates and pushes the tag, and
    publishes `@hunghg255/napi-zig-cli` through npm Trusted Publishing (no
    token: the package's npm settings trust `release.yml` of this repository).
