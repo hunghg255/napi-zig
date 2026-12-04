@@ -125,6 +125,47 @@ addon.nextColor('red')  // 'green'
 addon.nextColor('pink') // TypeError: invalid value 'pink' for enum Color
 ```
 
+### Numeric enums (1.23, experimental)
+
+`pub const napi_enum = .numeric;` makes an enum cross as its integer
+values, as napi-rs's `#[napi] enum` does. Exported, it is an object of its
+values (read-only), and the `.d.ts` declares a TypeScript `enum`:
+
+```zig
+pub const Filter = enum(u32) {
+    pub const napi_enum = .numeric;
+    /// The fastest.
+    Nearest = 0,
+    Triangle = 1,
+    Lanczos3 = 4,
+};
+
+pub fn filterName(filter: Filter) []const u8 {
+    return @tagName(filter);
+}
+```
+
+```ts
+export declare enum Filter {
+  /** The fastest. */
+  Nearest = 0,
+  Triangle = 1,
+  Lanczos3 = 4
+}
+export declare function filterName(filter: Filter): string
+```
+
+```js
+addon.Filter.Lanczos3                    // 4
+addon.filterName(addon.Filter.Lanczos3)  // 'Lanczos3'
+addon.filterName(2)         // Error: value `2` does not match any variant of enum `Filter` (code 'InvalidArg')
+addon.filterName('Nearest') // TypeError: expected number, got string
+```
+
+A non-exhaustive enum (`_`) takes any integer of its tag type. The values
+must be safe integers (checked at compile time). Without `napi_enum`, or
+with `.string`, an enum is the string union above.
+
 ## Tagged unions
 
 A `union(enum)` is a discriminated union. By default the tag is in `type`

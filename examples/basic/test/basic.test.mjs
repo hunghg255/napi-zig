@@ -293,6 +293,50 @@ describe('structs, enums, unions, tuples', () => {
   })
 })
 
+describe('numeric enums (1.23)', () => {
+  test('are exported as objects of numbers', () => {
+    assert.deepEqual({ ...addon.Filter }, { Nearest: 0, Triangle: 1, Lanczos3: 4 })
+    assert.deepEqual(Object.keys(addon.Filter), ['Nearest', 'Triangle', 'Lanczos3'])
+    // Read-only, like a TypeScript enum's members.
+    assert.equal(Object.getOwnPropertyDescriptor(addon.Filter, 'Nearest').writable, false)
+    assert.equal('Status' in addon, true)
+  })
+
+  test('cross as their numbers', () => {
+    assert.equal(addon.filterName(addon.Filter.Lanczos3), 'Lanczos3')
+    assert.equal(addon.filterName(1), 'Triangle')
+    assert.equal(addon.sharperFilter(addon.Filter.Nearest), addon.Filter.Triangle)
+    assert.equal(addon.sharperFilter(), 4)
+    assert.equal(addon.sharperFilter(null), 4)
+    assert.equal(addon.resizeFilter({ width: 1, filter: 4 }), 4)
+    assert.equal(addon.resizeFilter({ width: 1 }), 0)
+  })
+
+  test('a number that names no value is an InvalidArg error, worded as napi-rs', () => {
+    assert.throws(() => addon.filterName(2), { name: 'Error', code: 'InvalidArg', message: 'value `2` does not match any variant of enum `Filter`' })
+    assert.throws(() => addon.filterName(1.5), { code: 'InvalidArg', message: 'value `1.5` does not match any variant of enum `Filter`' })
+    assert.throws(() => addon.filterName(-1), { code: 'InvalidArg', message: 'value `-1` does not match any variant of enum `Filter`' })
+    assert.throws(() => addon.filterName(NaN), { code: 'InvalidArg', message: 'value `NaN` does not match any variant of enum `Filter`' })
+    assert.throws(() => addon.resizeFilter({ width: 1, filter: 3 }), { code: 'InvalidArg', message: 'value `3` does not match any variant of enum `Filter`' })
+    // Not a number at all: a TypeError, as for any number.
+    assert.throws(() => addon.filterName('Nearest'), { name: 'TypeError', message: 'expected number, got string' })
+  })
+
+  test('a non-exhaustive one takes any integer of its tag type', () => {
+    assert.equal(addon.statusCode(addon.Status.not_found), -2)
+    assert.equal(addon.statusCode(7), 7)
+    assert.throws(() => addon.statusCode(40000), { code: 'InvalidArg', message: 'value `40000` does not match any variant of enum `Status`' })
+    assert.throws(() => addon.statusCode(0.5), { code: 'InvalidArg' })
+  })
+})
+
+describe('names', () => {
+  test('leading underscores survive the camelCase mapping (1.23)', () => {
+    assert.equal(addon.__napiBindingTarget(), 'native')
+    assert.equal('_NapiBindingTarget' in addon, false)
+  })
+})
+
 describe('errors', () => {
   test('Zig errors become JS errors with a code', () => {
     assert.equal(addon.divide(6, 3), 2)

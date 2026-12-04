@@ -116,6 +116,58 @@ pub fn levelNumber(level: Level) u8 {
     return @backingInt(level);
 }
 
+/// Resize filters: a numeric enum (1.23), exported as napi-rs exports a
+/// `#[napi] enum` - an object of numbers, `export declare enum` in the
+/// `.d.ts` - and refused with `InvalidArg` for a number it does not name.
+pub const Filter = enum(u32) {
+    /// The fastest.
+    Nearest = 0,
+    Triangle = 1,
+    Lanczos3 = 4,
+
+    pub const napi_enum = .numeric;
+};
+
+pub fn filterName(filter: Filter) []const u8 {
+    return @tagName(filter);
+}
+
+/// The next sharper filter (`Lanczos3` without one).
+pub fn sharperFilter(filter: ?Filter) Filter {
+    return switch (filter orelse return .Lanczos3) {
+        .Nearest => .Triangle,
+        .Triangle, .Lanczos3 => .Lanczos3,
+    };
+}
+
+pub const ResizeOptions = struct {
+    width: u32,
+    filter: ?Filter = null,
+};
+
+pub fn resizeFilter(options: ResizeOptions) Filter {
+    return options.filter orelse .Nearest;
+}
+
+/// A non-exhaustive numeric enum takes any integer of its tag type.
+pub const Status = enum(i16) {
+    ok = 0,
+    not_found = -2,
+    _,
+
+    pub const napi_enum = .numeric;
+};
+
+pub fn statusCode(status: Status) i16 {
+    return @backingInt(status);
+}
+
+/// Exported as `__napiBindingTarget`: leading underscores survive the
+/// camelCase mapping (1.23; `_NapiBindingTarget` before).
+pub fn __napi_binding_target() []const u8 {
+    return "native";
+}
+
 /// A point in the plane. Plain structs cross the boundary as objects.
 pub const Point = struct {
     x: f64,

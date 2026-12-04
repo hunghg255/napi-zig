@@ -54,7 +54,8 @@ function wrapping asks `async/work.zig` whether a return type is a task.)
 | `convert/convert.zig` | The conversion engine: `fromJs(T, env, value, arena)`, `toJs(env, value)`, `problem(T, dir, Root)`. Pure comptime dispatch on `@typeInfo`. `unionLayout` (`napi_union`: tag name, flattening) and `objectField` (a plain struct's keys and attributes from `napi_members`) (1.10), shared with typegen. `atPath` (1.13): a nested conversion that failed prefixes the path to the value to its error. `discard` (1.13): releases what a value that will never reach JS owns. Arrays and slices longer than `handle_scope_chunk` (1024) elements are converted a chunk at a time, each chunk in a handle scope of its own (#36): into JS always, from JS when the element type holds no handles (`napi.Value`, `napi.Function` and other types with their own conversion keep theirs until the call returns). |
 | `convert/utf8.zig` | UTF-8 -> Latin-1 / UTF-16 transcoding (with validation) for `Env.createString`, which picks the form the engine copies fastest. |
 | **`src/types/`** | **Wrapper types with custom conversions (`fromNapi` / `toNapi` hooks).** |
-| `types/buffer.zig` | `Buffer`, `OwnedBuffer`, `ArrayBuffer`, `TypedArray(T)`, `Bytes` (owned, copied into the arena). |
+| `types/buffer.zig` | `Buffer`, `OwnedBuffer`, `ArrayBuffer`, `TypedArray(T)`, `TypedArrayAny` (1.23), `Bytes` (owned, copied into the arena). |
+| `types/result.zig` | `JsError` and `Result(T)` (1.23): a value or a JS error with a message, code and class, thrown (or rejecting a task) when converted. |
 | `types/typed.zig` | `Typed(T, ts)`: `T`'s conversion with a TypeScript spelling of your choice. |
 | `types/bigint.zig`, `types/date.zig`, `types/collections.zig` | `BigInt(T)`; `Date`; `Record(T)`, `Map(K, V)`. |
 | `types/js_function.zig` | `Function(Signature)`: a typed handle to a JS function. |
@@ -85,7 +86,7 @@ function wrapping asks `async/work.zig` whether a return type is a task.)
 | **`src/typegen/`** | |
 | `typegen/typegen.zig` | `describe(Root)`: comptime model of the exports, built from the same predicates the runtime uses. `render`: prints it as `.d.ts`. |
 | `typegen/source.zig` | `SourceInfo`: parameter names and doc comments recovered from the addon source with `std.zig.Ast`. |
-| `typegen/embed.zig` | Root of an object file compiled **for the target** that contains nothing but the model, as JSON between two markers. |
+| `typegen/embed.zig` | Root of an object file compiled **for the target** that contains nothing but the model, as JSON between two markers. It imports the addon's own module (1.23), with whatever the build added to it (C imports, include paths, macros, objects); its `napi_zig_typegen_model` declaration puts `napi` into typegen mode (`core/config.zig`). |
 | `typegen/main.zig` | Host executable run by the build: `typegen <out.d.ts> <model.o> [root.zig]` reads the model out of the object file and prints the declarations; it fails the build when the root does not call `napi.module` (#24). |
 | **Roots** | |
 | `src/napi.zig` | The public API: re-exports of everything above. |
@@ -753,6 +754,7 @@ pub fn declarations(gpa, comptime Root: type, source: ?*const SourceInfo) ![]u8
 | plain `struct` | object / `interface` (fields with defaults are optional; `napi_members` renames fields and sets their attributes, 1.10) |
 | `struct` with pub fns | class |
 | `enum` | string union `'a' \| 'b'`; a non-exhaustive enum (`_`) adds `\| number`: its unnamed values cross as their integer, both ways (1.12.1) |
+| `enum` with `napi_enum = .numeric` | `number` (`export declare enum E { A = 0, ... }` when exported, as a read-only object of its values; a number that is no variant: `Error`, `code` `InvalidArg`; 1.23, experimental) |
 | `union(enum)` | `{ type: 'a', value: A } \| ...`; with `napi_union = .{ .tag = "kind", .flatten = true }` (1.10) `{ kind: 'a', ...fields of A } \| ...` (payloads: plain structs or `void`) |
 | `napi.Buffer` / `napi.ArrayBuffer` / `napi.TypedArray(T)` | `Buffer` / `ArrayBuffer` / `Float64Array`... |
 | `napi.OwnedBuffer` | `Buffer` (zero-copy result) |
@@ -766,6 +768,8 @@ pub fn declarations(gpa, comptime Root: type, source: ?*const SourceInfo) ![]u8
 | `napi.ReadableStream(Iter)` | `ReadableStream<Item>` (result; pulled from the iterator, 1.11) |
 | `napi.ReadableStreamReader(T)` | `ReadableStream<T>` (parameter only; 1.9) |
 | `napi.Bytes` | `Uint8Array` (as input: string, typed array or `ArrayBuffer`, copied) |
+| `napi.TypedArrayAny` | any typed array (zero-copy, element type in `kind`; 1.23, experimental) |
+| `napi.Result(T)` | `T`; `.err` (a `napi.JsError`) is thrown, or rejects a `napi.Async` task (1.23, experimental) |
 | `napi.Typed(T, "ts")` | `ts` (converted like `T`) |
 | `napi.Symbol` | `symbol` |
 | `napi.WeakRef` | `object` (not kept alive) |
@@ -788,7 +792,9 @@ Injected parameters (`napi.Env`, `std.mem.Allocator`, `napi.This`, and a
 method's `self`) do not consume JS arguments and do not appear in the `.d.ts`.
 
 Names: `snake_case` functions, methods and fields are exposed as `camelCase`;
-type names and `ALL_CAPS` constants are kept.
+type names and `ALL_CAPS` constants are kept, and so are leading and trailing
+underscores (from 1.23 a run of them too: `__napi_binding_target` is
+`__napiBindingTarget`).
 
 ## Repository layout
 

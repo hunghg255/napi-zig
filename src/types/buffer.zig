@@ -293,3 +293,144 @@ fn elementSize(kind: c.napi_typedarray_type) usize {
         _ => 1,
     };
 }
+
+/// A JS typed array of any element type (1.23): `Uint8Array`, `Buffer`,
+/// `Float32Array`, ... The bytes are borrowed from JS as `Buffer`'s are,
+/// for the call. For arguments that take several kinds of value - napi-rs's
+/// `Either<String, Uint8Array>` - take a `napi.Value` and convert it:
+///
+///     pub fn load(arena: std.mem.Allocator, input: napi.Value) ![]const u8 {
+///         if (try input.typeOf() == .string) return input.as([]const u8, arena);
+///         const array = try input.as(napi.TypedArrayAny, arena);
+///         return array.slice(u8) orelse error.ExpectedUint8Array;
+///     }
+pub const TypedArrayAny = struct {
+    kind: Kind,
+    /// The elements' bytes (`len * kind.size()`).
+    bytes: []u8,
+    /// The number of elements.
+    len: usize,
+    /// The JS object, when it came from JS (`toNapi` returns it as is;
+    /// otherwise it makes a new typed array from `bytes`).
+    raw: c.napi_value = null,
+
+    /// The element type, by the JS class's name.
+    pub const Kind = enum {
+        Int8Array,
+        Uint8Array,
+        Uint8ClampedArray,
+        Int16Array,
+        Uint16Array,
+        Int32Array,
+        Uint32Array,
+        Float16Array,
+        Float32Array,
+        Float64Array,
+        BigInt64Array,
+        BigUint64Array,
+
+        /// Bytes per element.
+        pub fn size(kind: Kind) usize {
+            return elementSize(kind.napi());
+        }
+
+        fn napi(kind: Kind) c.napi_typedarray_type {
+            return switch (kind) {
+                .Int8Array => .int8_array,
+                .Uint8Array => .uint8_array,
+                .Uint8ClampedArray => .uint8_clamped_array,
+                .Int16Array => .int16_array,
+                .Uint16Array => .uint16_array,
+                .Int32Array => .int32_array,
+                .Uint32Array => .uint32_array,
+                .Float16Array => .float16_array,
+                .Float32Array => .float32_array,
+                .Float64Array => .float64_array,
+                .BigInt64Array => .bigint64_array,
+                .BigUint64Array => .biguint64_array,
+            };
+        }
+
+        fn fromNapi(kind: c.napi_typedarray_type) ?Kind {
+            return switch (kind) {
+                .int8_array => .Int8Array,
+                .uint8_array => .Uint8Array,
+                .uint8_clamped_array => .Uint8ClampedArray,
+                .int16_array => .Int16Array,
+                .uint16_array => .Uint16Array,
+                .int32_array => .Int32Array,
+                .uint32_array => .Uint32Array,
+                .float16_array => .Float16Array,
+                .float32_array => .Float32Array,
+                .float64_array => .Float64Array,
+                .bigint64_array => .BigInt64Array,
+                .biguint64_array => .BigUint64Array,
+                _ => null,
+            };
+        }
+
+        /// Whether the elements are `T`s (`u8`: `Uint8Array` and
+        /// `Uint8ClampedArray`; `f16`: `Float16Array`).
+        pub fn holds(kind: Kind, comptime T: type) bool {
+            return switch (T) {
+                i8 => kind == .Int8Array,
+                u8 => kind == .Uint8Array or kind == .Uint8ClampedArray,
+                i16 => kind == .Int16Array,
+                u16 => kind == .Uint16Array,
+                f16 => kind == .Float16Array,
+                i32 => kind == .Int32Array,
+                u32 => kind == .Uint32Array,
+                f32 => kind == .Float32Array,
+                f64 => kind == .Float64Array,
+                i64 => kind == .BigInt64Array,
+                u64 => kind == .BigUint64Array,
+                else => @compileError("napi: no typed array with element type '" ++ @typeName(T) ++ "'"),
+            };
+        }
+    };
+
+    pub const napi_ts = .{ .literal = "Int8Array | Uint8Array | Uint8ClampedArray | Int16Array | Uint16Array | Int32Array | Uint32Array | Float32Array | Float64Array | BigInt64Array | BigUint64Array" };
+
+    /// Converting from JS never allocates (see `napi.Function.call`).
+    pub const napi_no_arena = true;
+
+    /// Whether `raw` is a typed array (a `DataView` is not).
+    pub fn is(env: Env, raw: c.napi_value) Error!bool {
+        var result = false;
+        try env.check(c.napi_is_typedarray(env.raw, raw, &result));
+        return result;
+    }
+
+    pub fn fromNapi(env: Env, raw: c.napi_value, _: Allocator) Error!TypedArrayAny {
+        if (!try is(env, raw)) return env.throw(.type_error, "expected a typed array", .{});
+        var actual: c.napi_typedarray_type = undefined;
+        var len: usize = 0;
+        var ptr: ?*anyopaque = null;
+        try env.check(c.napi_get_typedarray_info(env.raw, raw, &actual, &len, &ptr, null, null));
+        const kind = Kind.fromNapi(actual) orelse return env.throw(.type_error, "unsupported typed array", .{});
+        return .{ .kind = kind, .bytes = bytes(ptr, len * kind.size()), .len = len, .raw = raw };
+    }
+
+    /// The elements as `[]T`, if they are `T`s (see `Kind.holds`).
+    pub fn slice(self: TypedArrayAny, comptime T: type) ?[]T {
+        if (!self.kind.holds(T)) return null;
+        if (self.len == 0) return &.{};
+        return @as([*]T, @ptrCast(@alignCast(self.bytes.ptr)))[0..self.len];
+    }
+
+    /// WebAssembly: what the call wrote into `bytes` reaches JS.
+    pub fn napiWriteBack(self: TypedArrayAny, env: Env, raw: c.napi_value) void {
+        syncBack(env, raw, self.bytes.len);
+    }
+
+    pub fn toNapi(self: TypedArrayAny, env: Env) Error!c.napi_value {
+        if (self.raw) |raw| return raw;
+        var buffer: c.napi_value = null;
+        var ptr: ?*anyopaque = null;
+        try env.check(c.napi_create_arraybuffer(env.raw, self.bytes.len, &ptr, &buffer));
+        try fill(env, buffer, ptr, self.bytes);
+        var result: c.napi_value = null;
+        try env.check(c.napi_create_typedarray(env.raw, self.kind.napi(), self.len, buffer, 0, &result));
+        return result;
+    }
+};

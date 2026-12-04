@@ -8,28 +8,31 @@ const std = @import("std");
 
 /// Converts `snake_case` to `camelCase` at comptime.
 ///
-/// Names without a lowercase letter (`MAX_SIZE`) and leading/trailing
-/// underscores are kept as they are.
+/// Names without a lowercase letter (`MAX_SIZE`) are kept as they are, and
+/// so are leading and trailing underscores, however many (`_private`,
+/// `__napi_binding_target` -> `__napiBindingTarget`, 1.23; before, only the
+/// first leading underscore survived: `_NapiBindingTarget`).
 pub fn jsName(comptime name: []const u8) [:0]const u8 {
     comptime {
+        var first: usize = 0;
+        while (first < name.len and name[first] == '_') first += 1;
+        var last: usize = name.len;
+        while (last > first and name[last - 1] == '_') last -= 1;
+        const middle = name[first..last];
         var has_lower = false;
-        var has_inner_underscore = false;
-        for (name, 0..) |ch, i| {
+        var has_underscore = false;
+        for (middle) |ch| {
             if (std.ascii.isLower(ch)) has_lower = true;
-            if (ch == '_' and i != 0 and i != name.len - 1) has_inner_underscore = true;
+            if (ch == '_') has_underscore = true;
         }
-        if (!has_lower or !has_inner_underscore) return name ++ "";
+        if (!has_lower or !has_underscore) return name ++ "";
 
-        var buf: [name.len]u8 = undefined;
+        var buf: [middle.len]u8 = undefined;
         var len: usize = 0;
         var upper_next = false;
-        for (name, 0..) |ch, i| {
-            if (ch == '_' and i != 0 and i != name.len - 1) {
-                upper_next = len != 0;
-                if (len == 0) {
-                    buf[len] = ch;
-                    len += 1;
-                }
+        for (middle) |ch| {
+            if (ch == '_') {
+                upper_next = true;
                 continue;
             }
             buf[len] = if (upper_next) std.ascii.toUpper(ch) else ch;
@@ -37,7 +40,7 @@ pub fn jsName(comptime name: []const u8) [:0]const u8 {
             len += 1;
         }
         const final = buf[0..len].*;
-        return &final ++ "";
+        return name[0..first] ++ &final ++ name[last..] ++ "";
     }
 }
 
@@ -49,4 +52,12 @@ test jsName {
     try std.testing.expectEqualStrings("_private", comptime jsName("_private"));
     try std.testing.expectEqualStrings("x", comptime jsName("x"));
     try std.testing.expectEqualStrings("http2Server", comptime jsName("http2_server"));
+    // Leading and trailing underscores are kept, however many (1.23).
+    try std.testing.expectEqualStrings("__napiBindingTarget", comptime jsName("__napi_binding_target"));
+    try std.testing.expectEqualStrings("_privateField", comptime jsName("_private_field"));
+    try std.testing.expectEqualStrings("__proto__", comptime jsName("__proto__"));
+    try std.testing.expectEqualStrings("value_", comptime jsName("value_"));
+    try std.testing.expectEqualStrings("fooBar__", comptime jsName("foo_bar__"));
+    try std.testing.expectEqualStrings("aB", comptime jsName("a__b"));
+    try std.testing.expectEqualStrings("___", comptime jsName("___"));
 }

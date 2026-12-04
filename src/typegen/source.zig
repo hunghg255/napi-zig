@@ -103,7 +103,9 @@ pub const SourceInfo = struct {
                 const path = if (container) |c_name| try std.fmt.allocPrint(arena, "{s}.{s}", .{ c_name, name }) else name;
                 try info.walk(tree, decl.ast.members, path);
             } else if (tree.fullContainerField(node)) |field| {
-                if (field.ast.tuple_like) continue;
+                // (`Name = 1` in an enum has no `:`, so it parses as
+                // `tuple_like` too: its main token is still the name.)
+                if (field.ast.tuple_like and tree.tokenTag(field.ast.main_token) != .identifier) continue;
                 const name = identifier(tree.tokenSlice(field.ast.main_token));
                 try info.put(container, name, .{ .doc = try docBefore(arena, tree, field.firstToken()) });
             }

@@ -9,8 +9,20 @@ export const byteSum: number = addon.sumBytes(Buffer.alloc(4))
 export const size: number = addon.arrayBufferLength(new ArrayBuffer(8))
 addon.negateInPlace(new Float64Array(2))
 addon.fillArrayBuffer(new ArrayBuffer(8), 1, null)
+// napi.TypedArrayAny (1.23): any typed array.
+export const described: string = addon.describeTypedArray(new Float32Array(1)) + addon.describeTypedArray(Buffer.alloc(1))
+addon.doubleInPlace(new Int32Array(1))
+export const either: number = addon.byteLengthOf('a') + addon.byteLengthOf(new Uint8Array(1))
+// @ts-expect-error an ArrayBuffer is no typed array
+addon.describeTypedArray(new ArrayBuffer(1))
 
 // @ts-expect-error a string is not a Buffer
 addon.xorBuffer('abc', 1)
 // @ts-expect-error wrong typed array
 addon.sumFloat64(new Float32Array(2))
+
+// Runtime CPU dispatch (1.23).
+export const level: 'baseline' | 'x86_64_v3' = addon.cpuLevel()
+export const product: number = addon.dotWith(addon.cpuLevels()[0], new Float32Array(2), new Float32Array(2))
+// @ts-expect-error not a level
+addon.dotWith('avx512', new Float32Array(2), new Float32Array(2))

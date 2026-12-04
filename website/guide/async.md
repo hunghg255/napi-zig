@@ -75,6 +75,43 @@ They must not touch JS values: no `napi.Value`, `napi.Env` or
 [`ThreadsafeFunction`](/guide/threads).
 :::
 
+### Arguments the task owns: `napi_task_owned` (1.23, experimental)
+
+A task may need resources of its own - a copy of its input, a reference
+count on shared state - that must be released however it ends: resolved,
+rejected, aborted, or never started because it could not be made. Give
+the type `pub const napi_task_owned = true;` and a `deinit`, and hand it
+to `spawn`; the task releases it once it is over:
+
+```zig
+const Job = struct {
+    bytes: []u8,
+
+    pub const napi_task_owned = true;
+
+    pub fn deinit(self: *Job) void {
+        napi.allocator.free(self.bytes);
+    }
+};
+
+fn jobWork(job: Job) u32 {
+    var sum: u32 = 0;
+    for (job.bytes) |byte| sum +%= byte;
+    return sum;
+}
+
+pub fn sumAsync(text: []const u8) !napi.Async(u32) {
+    const job: Job = .{ .bytes = try napi.allocator.dupe(u8, text) };
+    return napi.Async(u32).spawn(jobWork, .{job});
+}
+```
+
+The work function gets a copy and must not `deinit` it. `deinit` runs on
+the JS thread, after the promise settled (for an aborted task, once its
+work has returned) or at once if the task could not be made; it gets no
+`env`, so it must not call Node-API. `napi.Latch`, `napi.Channel` and
+`napi.ReadableStreamReader` work this way.
+
 ## Cancellation with `AbortSignal`
 
 Accept a `?napi.AbortSignal` and chain `.cancelOn(signal)`. A work function

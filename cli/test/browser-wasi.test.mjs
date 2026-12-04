@@ -72,6 +72,12 @@ test('anything else is ENOSYS; proc_exit throws', () => {
   assert.throws(() => imports.proc_exit(3), /exited with code 3/)
 })
 
+test('no preopened directories: EBADF, which ends the preopen scan of wasi-libc', () => {
+  const { imports } = setup()
+  assert.equal(imports.fd_prestat_get(3, 0), 8)
+  assert.equal(imports.fd_prestat_dir_name(3, 0, 0), 8)
+})
+
 test('initialize runs the module initializer, except in a wasm thread', () => {
   let runs = 0
   const memory = new WebAssembly.Memory({ initial: 1 })

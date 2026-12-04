@@ -12,6 +12,7 @@ slice** of a JS buffer with a single Node-API call, so a function over a
 | `napi.TypedArray(T)` | `Float64Array`, `Uint32Array`, ... (by `T`) | zero-copy view (`.data: []T`) | copied |
 | `napi.OwnedBuffer` | `Buffer` | - | **zero-copy**: JS takes the allocation, freed on GC |
 | `napi.Bytes` | `Uint8Array` | copied into the call's arena (accepts a string, typed array or `ArrayBuffer`) | a `Uint8Array` |
+| `napi.TypedArrayAny` (1.23, experimental) | any typed array | zero-copy view of any element type (`.kind`, `.bytes`, `.len`, `.slice(T)`) | the same array, or a new one of `.kind` |
 
 ## Reading and writing in place
 
@@ -45,6 +46,37 @@ addon.sumFloat64(new Float32Array(1))     // TypeError: expected a Float64Array
 A view is only valid during the call: do not keep `.data` after returning
 (copy it, or use `napi.Bytes`, if you need it later - for example in an
 [`Async`](/guide/async) task or a stream).
+
+## Any typed array: `napi.TypedArrayAny` (1.23, experimental)
+
+`napi.TypedArray(T)` takes one class (`Float64Array` for `f64`).
+`napi.TypedArrayAny` takes any of them - `Int8Array` to `BigUint64Array`,
+`Float16Array`, a `Buffer` - and says which in `kind`; `slice(T)` is the
+elements as `T` when `T` fits the kind, `null` otherwise:
+
+```zig
+pub fn doubleInPlace(array: napi.TypedArrayAny) !void {
+    if (array.slice(f32)) |floats| {
+        for (floats) |*v| v.* *= 2;
+    } else if (array.slice(i32)) |ints| {
+        for (ints) |*v| v.* *%= 2;
+    } else return error.UnsupportedArray;
+}
+```
+
+A `DataView`, an `ArrayBuffer` or anything else is a `TypeError: expected
+a typed array`. With `napi.Typed`, it covers napi-rs's `Either<String,
+Uint8Array>` without raw calls:
+
+```zig
+pub fn byteLengthOf(alloc: std.mem.Allocator, input: napi.Typed(napi.Value, "string | Uint8Array")) !usize {
+    const value = input.value;
+    if (try value.typeOf() == .string) return (try value.as([]const u8, alloc)).len;
+    const array = try value.as(napi.TypedArrayAny, alloc);
+    const data = array.slice(u8) orelse return value.env.throw(.type_error, "expected a string or a Uint8Array, got a {s}", .{@tagName(array.kind)});
+    return data.len;
+}
+```
 
 ## Returning binary data
 
@@ -105,6 +137,16 @@ pub fn sumBytes(input: napi.Buffer) u32 {
     return total;
 }
 ```
+
+### Several builds of a loop: runtime CPU dispatch (1.23)
+
+An addon is built for the target's baseline CPU - on x86_64 SSE2, so
+4 lanes of `f32` - to load on every machine. To use AVX2 where the CPU
+has it, build the loop once more for `x86_64_v3` with
+`addon.addCpuVariant` and pick the build at run time:
+[Zig toolchain notes](/guide/toolchain#runtime-cpu-dispatch-1-23-experimental). The
+buffer example's dot product is 1.2-1.3x faster that way on data in the
+caches.
 
 ## Strings without copies
 

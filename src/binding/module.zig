@@ -21,7 +21,9 @@ pub fn isReservedDecl(comptime name: []const u8) bool {
         std.mem.eql(u8, name, "main");
 }
 
-pub const DeclKind = enum { function, class, constant, type_only, namespace, skip };
+/// `enumeration`: a numeric enum (`napi_enum = .numeric`, 1.23), exported
+/// as an object of its values.
+pub const DeclKind = enum { function, class, constant, type_only, enumeration, namespace, skip };
 
 /// Whether `T` is a namespace: a struct with `pub const napi_namespace`
 /// (`true`, or a function that is the namespace object itself). (1.9)
@@ -66,7 +68,12 @@ pub fn declKind(comptime Root: type, comptime name: []const u8) DeclKind {
                     .type_only
                 else
                     .skip,
-                .@"enum" => if (convert.hasHook(T, "fromNapi") or convert.hasHook(T, "toNapi")) .skip else .type_only,
+                .@"enum" => if (convert.hasHook(T, "fromNapi") or convert.hasHook(T, "toNapi"))
+                    .skip
+                else if (convert.isNumericEnum(T))
+                    .enumeration
+                else
+                    .type_only,
                 .@"union" => |u| if (u.tag_type != null and !convert.hasHook(T, "fromNapi") and !convert.hasHook(T, "toNapi")) .type_only else .skip,
                 else => .skip,
             };
@@ -251,6 +258,7 @@ pub fn module(comptime Root: type) void {
                         break :blk try class.Class(@field(Scope, name)).defineIn(env, Scope);
                     },
                     .constant => try convert.toJs(env, @field(Scope, name)),
+                    .enumeration => try enumObject(env, @field(Scope, name)),
                     .namespace => blk: {
                         const NS = @field(Scope, name);
                         // A namespace that is a function: its members are
@@ -265,6 +273,24 @@ pub fn module(comptime Root: type) void {
                 };
                 try env.check(c.napi_set_named_property(env.raw, target, export_name.ptr, value));
             }
+        }
+
+        /// A numeric enum as JS sees it (1.23): `{ Red: 0, Green: 1 }`,
+        /// read-only enumerable properties named like the Zig fields, as
+        /// napi-rs exports a `#[napi] enum`.
+        fn enumObject(env: Env, comptime E: type) Error!c.napi_value {
+            const e = @typeInfo(E).@"enum";
+            const object = try env.createObject();
+            var descs: [e.field_names.len]c.napi_property_descriptor = undefined;
+            inline for (e.field_names, 0..) |field, i| {
+                descs[i] = .{
+                    .utf8name = field ++ "",
+                    .value = try convert.toJs(env, @field(E, field)),
+                    .attributes = c.napi_enumerable,
+                };
+            }
+            if (descs.len != 0) try env.check(c.napi_define_properties(env.raw, object, descs.len, &descs));
+            return object;
         }
 
         fn makeFunction(env: Env, comptime js_name: [:0]const u8, comptime func: anytype) Error!c.napi_value {

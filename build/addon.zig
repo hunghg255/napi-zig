@@ -32,8 +32,15 @@ pub const AddonOptions = struct {
     /// Always the case on Windows (see `HostBinding.import`); elsewhere a
     /// testing aid that runs the Windows code path on any platform.
     delay_load: bool = false,
-    /// Defaults to true everywhere except Windows. Threads created by an
+    /// Defaults to true everywhere except Windows (and threaded wasm,
+    /// which has no libc: always false there). Threads created by an
     /// addon must be libc threads to coexist with Node.js.
+    /// On Windows, where napi-zig itself needs no libc, the default leaves
+    /// it to the addon (1.23): libc is linked when a module or library of
+    /// the addon links it - a static library of C code built with
+    /// `.link_libc = true`, say - and not otherwise; before, the default
+    /// was `false`, which made such a build fail until the addon set
+    /// `.link_libc = true` itself. `false` still forbids it.
     link_libc: ?bool = null,
     /// Threaded WebAssembly only (shared memory must declare its bounds):
     /// initial and maximum memory size in bytes, multiples of 64 KiB.
@@ -98,6 +105,69 @@ pub const Addon = struct {
             step.dependOn(&b.addInstallFileWithDir(dts, dir, addon.dts_file_name.?).step);
         }
     }
+
+    /// Experimental (1.23): builds `options.root_source_file` once more,
+    /// as a compilation of its own for another CPU of the addon's
+    /// architecture, and links the object into the addon - the build half
+    /// of runtime CPU dispatch (docs/API.md, "Runtime CPU dispatch").
+    ///
+    /// Zig 0.17 has no per-function target features, and a module of the
+    /// addon's compilation is compiled for the compilation's CPU whatever
+    /// its own `target` says (its `builtin.cpu` follows the module, its
+    /// machine code does not), so code for another CPU must be a separate
+    /// compilation. The file sees `@import("cpu_variant").name` (the
+    /// variant's name) and exports its functions under names that include
+    /// it - `@export(&sum, .{ .name = "sum_" ++ variant.name, .visibility
+    /// = .hidden })` - which the addon declares `extern` and picks between
+    /// at run time. A file can be a variant any number of times, but not
+    /// also a module of the addon (Zig refuses a file in two modules).
+    ///
+    /// Returns null, building nothing, when `options.cpu` is a CPU of
+    /// another architecture (an x86_64 level in an aarch64 build): the
+    /// addon must then not reference the variant's symbols.
+    pub fn addCpuVariant(addon: *const Addon, b: *std.Build, options: CpuVariantOptions) ?*std.Build.Step.Compile {
+        const target = addon.module.resolved_target.?;
+        var query = target.query;
+        if (options.cpu) |model| {
+            const known = for (target.result.cpu.arch.allCpuModels()) |m| {
+                if (m == model) break true;
+            } else false;
+            if (!known) return null;
+            query.cpu_model = .{ .explicit = model };
+        }
+        query.cpu_features_add.addFeatureSet(options.cpu_features_add);
+        const variant = b.addOptions();
+        variant.addOption([]const u8, "name", options.name);
+        const module = b.createModule(.{
+            .root_source_file = options.root_source_file,
+            .target = b.resolveTargetQuery(query),
+            .optimize = addon.module.optimize,
+            .single_threaded = addon.module.single_threaded,
+            .strip = addon.module.strip,
+            // Linked into a shared library.
+            .pic = true,
+            .imports = options.imports,
+        });
+        module.addImport("cpu_variant", variant.createModule());
+        const object = b.addObject(.{ .name = b.fmt("{s}-{s}", .{ addon.name, options.name }), .root_module = module });
+        addon.module.addObject(object);
+        return object;
+    }
+};
+
+/// Options of `Addon.addCpuVariant` (experimental, 1.23).
+pub const CpuVariantOptions = struct {
+    /// Tells the variants apart: `@import("cpu_variant").name` in the file,
+    /// and part of the object's name. Letters, digits and `_`.
+    name: []const u8,
+    root_source_file: std.Build.LazyPath,
+    /// The CPU to build for, e.g. `&std.Target.x86.cpu.x86_64_v3`; null
+    /// keeps the addon's (with `cpu_features_add` on top).
+    cpu: ?*const std.Target.Cpu.Model = null,
+    /// Features to add to the CPU's.
+    cpu_features_add: std.Target.Cpu.Feature.Set = .empty,
+    /// Modules the file imports.
+    imports: []const std.Build.Module.Import = &.{},
 };
 
 /// Builds a Node.js addon from a Zig root file.
@@ -124,12 +194,12 @@ pub fn addAddonFrom(b: *std.Build, napi_builder: *std.Build, options: AddonOptio
     // uses `std.Thread` over wasi-threads, which Zig implements itself -
     // the bundled wasi-libc only has pthread stubs, so libc must stay out.
     const wasm_threads = is_wasm and std.Target.wasm.featureSetHas(options.target.result.cpu.features, .atomics);
-    const link_libc = if (wasm_threads)
+    const link_libc: ?bool = if (wasm_threads)
         false
     else if (dynamic_host and os != .windows)
         true // dlsym, used for dynamic binding, comes from libc
     else
-        options.link_libc orelse (os != .windows);
+        options.link_libc orelse if (os == .windows) null else true;
     const strip = options.strip orelse (options.optimize == .fast or options.optimize == .small);
 
     // `module` is the addon's own root file. It normally is the root of the
@@ -214,14 +284,18 @@ pub fn addAddonFrom(b: *std.Build, napi_builder: *std.Build, options: AddonOptio
         // depend on it, and the root file need not compile for the host -
         // by compiling an object file that only contains the model (see
         // src/typegen/embed.zig). Nothing is linked or run for the target.
+        // It imports the addon's own module (1.23; before, a copy made
+        // here, without what was added to `addon.module` afterwards - a
+        // `b.addTranslateC` import, include paths, C macros - so such an
+        // addon failed to generate its declarations): embed.zig, as the
+        // root, puts `napi` into typegen mode. The object goes into a static
+        // library: as an object file alone, with the C sources and objects
+        // of the addon's module linked into it, Zig 0.17.1 drops the Zig
+        // code's own output for WebAssembly; an archive keeps each object
+        // as it is, and the host tool finds the model in it.
         const typegen_napi = createNapiModule(b, napi_builder, .{ .typegen = true, .napi_version = options.napi_version });
-        const model_addon = b.createModule(.{
-            .root_source_file = options.root_source_file,
-            .imports = options.imports,
-        });
-        model_addon.addImport("napi", typegen_napi);
-        model_addon.addImport("napi-sys", typegen_napi.import_table.get("napi-sys").?);
-        const model = b.addObject(.{
+        const model = b.addLibrary(.{
+            .linkage = .static,
             .name = b.fmt("{s}-types", .{options.name}),
             // Zig 0.17.1's own x86_64 backend emits part of a large constant
             // as undefined bytes in object files; LLVM's output is intact.
@@ -230,13 +304,18 @@ pub fn addAddonFrom(b: *std.Build, napi_builder: *std.Build, options: AddonOptio
                 .root_source_file = napi_builder.path("src/typegen/embed.zig"),
                 .target = options.target,
                 .optimize = .debug,
-                // (Threaded wasm has no std page allocator, which even an
-                // object with only data in it would reference for panics.)
-                .single_threaded = if (is_wasm) true else null,
+                // `strip` and `single_threaded` as the addon's module, which
+                // it imports: Zig 0.17.1 crashes compiling the async example
+                // for threaded wasm with a stripped module under a root that
+                // is not. (Threaded wasm has no std page allocator, which
+                // even an object with only data in it references for panics:
+                // embed.zig supplies napi-zig's, as wasm_threads_root.zig.)
+                .strip = strip,
+                .single_threaded = if (is_wasm) !wasm_threads else null,
                 .link_libc = link_libc,
                 .imports = &.{
-                    .{ .name = "napi", .module = typegen_napi },
-                    .{ .name = "addon", .module = model_addon },
+                    .{ .name = "napi", .module = napi_module },
+                    .{ .name = "addon", .module = module },
                 },
             }),
         });

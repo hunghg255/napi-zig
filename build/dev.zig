@@ -59,6 +59,7 @@ pub fn addSteps(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.b
                 .host_binding = variant.binding,
                 .delay_load = variant.delay_load,
             });
+            addExampleObjects(b, name, example);
             const dir = b.fmt("{s}/{s}", .{ variant.dir, name });
             example.installTo(b, if (variant.binding == .import) example_step else dynamic_step, .{ .custom = dir });
             const tests = nodeTests(b, b.fmt("examples/{s}/test", .{name}), example);
@@ -378,6 +379,31 @@ fn addUnitTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.b
         const check = b.addCheckFile(windows_only.dts_file.?, .{ .expected_matches = case.expected });
         unit_step.dependOn(&check.step);
     }
+    // An addon whose signatures come from C: a translated header and a C
+    // macro, added to `addon.module` after `addAddon`. The declarations are
+    // generated from that very module (1.23).
+    {
+        const with_c = addAddonFrom(b, b, .{
+            .name = "typegen-c",
+            .root_source_file = b.path("tests/typegen_c/lib.zig"),
+            .target = target,
+            .optimize = optimize,
+            .napi = undefined,
+        });
+        const translated = b.addTranslateC(.{ .root_source_file = b.path("tests/typegen_c/answer.h"), .target = target, .optimize = optimize });
+        translated.defineCMacro("ANSWER_BITS", "64");
+        with_c.module.addImport("c", translated.createModule());
+        with_c.module.addIncludePath(b.path("tests/typegen_c"));
+        with_c.module.addCMacro("ANSWER_BITS", "64");
+        with_c.module.addCSourceFile(.{ .file = b.path("tests/typegen_c/answer.c") });
+        const check = b.addCheckFile(with_c.dts_file.?, .{ .expected_matches = &.{
+            "/** The answer, from a C macro of the translated header. */\nexport declare const ANSWER: number\n",
+            "export declare function twice(x: number | bigint): number\n",
+            "export declare function bits(): number\n",
+        } });
+        unit_step.dependOn(&check.step);
+        unit_step.dependOn(&with_c.lib.step);
+    }
     addPeImportChecks(b, unit_step, optimize);
     return unit_step;
 }
@@ -491,6 +517,7 @@ fn addWasm(b: *std.Build, runtime_steps: RuntimeSteps) *std.Build.Step {
             .optimize = .small,
             .napi = undefined,
         });
+        addExampleObjects(b, suite.name, example);
         example.installTo(b, wasm_step, .{ .custom = b.fmt("examples-wasm/{s}", .{suite.name}) });
         // (Resolved by load.mjs, relative to the example.)
         const loader = if (suite.threaded) "../wasm-threads/load.cjs" else "../wasm/load.cjs";
@@ -526,6 +553,17 @@ fn addWasm(b: *std.Build, runtime_steps: RuntimeSteps) *std.Build.Step {
     const bundlers_step = b.step("test-bundlers", "Run the WebAssembly packages through Vite, webpack, Rollup, esbuild and Parcel in headless browsers (needs npm ci in tests/bundlers, playwright)");
     bundlers_step.dependOn(&bundlers_run.step);
     return wasm_test_step;
+}
+
+/// What an example's own build.zig adds to its addon besides the root file:
+/// the buffer example's builds of its kernel for each CPU level (1.23).
+fn addExampleObjects(b: *std.Build, name: []const u8, example: *addon_api.Addon) void {
+    if (!std.mem.eql(u8, name, "buffer")) return;
+    const kernel = b.path("examples/buffer/src/kernel.zig");
+    const t = example.module.resolved_target.?.result;
+    _ = example.addCpuVariant(b, .{ .name = "baseline", .root_source_file = kernel, .cpu = std.Target.Cpu.Model.baseline(t.cpu.arch, t.os) });
+    if (t.cpu.arch == .x86_64)
+        _ = example.addCpuVariant(b, .{ .name = "x86_64_v3", .root_source_file = kernel, .cpu = &std.Target.x86.cpu.x86_64_v3 });
 }
 
 /// napi-zig vs hand-written C against Node-API vs plain JS (and napi-rs,
@@ -580,4 +618,24 @@ fn addBench(b: *std.Build, target: std.Build.ResolvedTarget) void {
     handles.addPassthruArgs();
     handles.has_side_effects = true;
     b.step("bench-handles", "Measure the peak memory of converting arrays of up to 4M elements (handle scopes)").dependOn(&handles.step);
+
+    // Runtime CPU dispatch (1.23): the buffer example's kernel, built for
+    // the architecture's baseline CPU and each level above it.
+    const t = target.result;
+    const dispatch_addon = addAddonFrom(b, b, .{
+        .name = "buffer",
+        .root_source_file = b.path("examples/buffer/src/lib.zig"),
+        .target = b.resolveTargetQuery(.{ .cpu_arch = t.cpu.arch, .os_tag = t.os.tag, .abi = t.abi }),
+        .optimize = .fast,
+        .napi = undefined,
+        .dts = null,
+    });
+    addExampleObjects(b, "buffer", dispatch_addon);
+    const dispatch = b.addSystemCommand(&.{"node"});
+    dispatch.addFileArg(b.path("bench/cpu-dispatch.mjs"));
+    dispatch.addArg("--addon");
+    dispatch.addFileArg(dispatch_addon.node_file);
+    dispatch.addPassthruArgs();
+    dispatch.has_side_effects = true;
+    b.step("bench-cpu-dispatch", "Compare the buffer example's kernel built for each CPU level (runtime CPU dispatch)").dependOn(&dispatch.step);
 }

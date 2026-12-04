@@ -1,6 +1,6 @@
 import { defineConfig, type DefaultTheme } from 'vitepress'
 const repo = 'https://github.com/hunghg255/napi-zig'
-const version = '1.22.0'
+const version = '1.23.0'
 
 function guideSidebar(prefix = ''): DefaultTheme.SidebarItem[] {
   return [
@@ -35,6 +35,7 @@ function guideSidebar(prefix = ''): DefaultTheme.SidebarItem[] {
         { text: 'Electron', link: '/guide/electron' },
         { text: 'Bun & Deno', link: '/guide/bun-deno' },
         { text: 'Cross-compiling & the CLI', link: '/guide/cli' },
+        { text: 'Zig toolchain notes', link: '/guide/toolchain' },
       ],
     },
     {

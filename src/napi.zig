@@ -36,6 +36,8 @@ pub const Buffer = @import("types/buffer.zig").Buffer;
 pub const ArrayBuffer = @import("types/buffer.zig").ArrayBuffer;
 pub const Bytes = @import("types/buffer.zig").Bytes;
 pub const TypedArray = @import("types/buffer.zig").TypedArray;
+/// A typed array of any element type, borrowed for the call (1.23).
+pub const TypedArrayAny = @import("types/buffer.zig").TypedArrayAny;
 pub const BigInt = @import("types/bigint.zig").BigInt;
 pub const Function = @import("types/js_function.zig").Function;
 pub const OwnedBuffer = @import("types/buffer.zig").OwnedBuffer;
@@ -78,6 +80,11 @@ pub const External = @import("types/external.zig").External;
 pub const Captured = @import("types/captured.zig").Captured;
 /// What a JS call did: returned a `T` or threw (1.8).
 pub const Outcome = @import("types/captured.zig").Outcome;
+/// A JS error described in Zig - message, `code`, class - and a result
+/// that is a value or such an error, e.g. for a `napi.Async` work function
+/// to reject with napi-rs's `Error::new(status, message)` (1.23).
+pub const JsError = @import("types/result.zig").JsError;
+pub const Result = @import("types/result.zig").Result;
 pub const Class = @import("binding/class.zig").Class;
 pub const Reference = @import("binding/class.zig").Reference;
 

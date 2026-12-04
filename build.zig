@@ -26,6 +26,7 @@ const addon = @import("build/addon.zig");
 pub const addAddon = addon.addAddon;
 pub const Addon = addon.Addon;
 pub const AddonOptions = addon.AddonOptions;
+pub const CpuVariantOptions = addon.CpuVariantOptions;
 pub const HostBinding = addon.HostBinding;
 pub const HostLookup = addon.HostLookup;
 pub const default_napi_version = addon.default_napi_version;

@@ -5,8 +5,11 @@ const root = @import("root");
 const build_options = @import("napi_build_options");
 
 /// True when the `napi` module is compiled into the host-side `.d.ts`
-/// generator: nothing is exported and no `napi_*` symbol is referenced.
-pub const typegen: bool = build_options.typegen;
+/// generator, or into the object file that carries an addon's type model
+/// (whose root, `typegen/embed.zig`, says so - from 1.23 that object
+/// compiles the addon's own module, with its imports, include paths and C
+/// macros): nothing is exported and no `napi_*` symbol is referenced.
+pub const typegen: bool = build_options.typegen or @hasDecl(root, "napi_zig_typegen_model");
 
 /// True when Node-API functions are looked up in the host process at load
 /// time instead of being imported by name (see `sys/sys.zig`).

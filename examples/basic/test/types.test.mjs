@@ -12,6 +12,13 @@ test('index.d.ts is generated with names and docs from the source', () => {
   assert.match(dts, /export type Color = 'red' \| 'green' \| 'blue'/)
   assert.match(dts, /export type Level = 'low' \| 'high' \| number\n/)
   assert.match(dts, /export declare function levelOf\(n: number\): Level/)
+  // Numeric enums (1.23).
+  assert.match(dts, /\/\*\*\n \* Resize filters: [^]*?\*\/\nexport declare enum Filter \{\n {2}\/\*\* The fastest\. \*\/\n {2}Nearest = 0,\n {2}Triangle = 1,\n {2}Lanczos3 = 4\n\}\n/)
+  assert.match(dts, /export declare function filterName\(filter: Filter\): string\n/)
+  assert.match(dts, /export declare function sharperFilter\(filter\?: Filter \| null\): Filter\n/)
+  assert.match(dts, /export interface ResizeOptions \{\n {2}width: number\n {2}filter\?: Filter \| null\n\}/)
+  assert.match(dts, /export declare enum Status \{\n {2}ok = 0,\n {2}not_found = -2\n\}\n/)
+  assert.match(dts, /export declare function __napiBindingTarget\(\): string\n/)
   assert.match(dts, /export interface Rect \{\n {2}topLeft: Point\n {2}bottomRight: Point\n {2}fillColor\?: Color\n\}/)
   assert.match(dts, /export type Event = \{ kind: 'click'; x: number; y: number; button\?: string \| null \} \| \{ kind: 'key'; code: string; repeat\?: boolean \} \| \{ kind: 'close' \}\n/)
   assert.match(dts, /export type Command = \{ op: 'say'; value: string \} \| \{ op: 'stop' \}\n/)

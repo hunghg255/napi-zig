@@ -689,6 +689,10 @@ pub fn Class(comptime T: type) type {
 
         /// Moves a native value into a new JS instance of the class.
         pub fn wrapNew(env: Env, value: T) Error!c.napi_value {
+            // Until the box holds it, a failure releases the value (its
+            // `deinit`): a conversion consumes its value (1.23).
+            var boxed = false;
+            errdefer if (!boxed) discardValue(env, value);
             const data = try env.instanceData();
             const ref = data.findConstructor(id) orelse
                 return env.throw(.@"error", "class {s} is not exported by this module", .{displayName(env)});
@@ -696,6 +700,7 @@ pub fn Class(comptime T: type) type {
             try env.check(c.napi_get_reference_value(env.raw, ref, &ctor));
 
             const box = try config.allocator.create(Box);
+            boxed = true;
             box.* = .{ .header = .{ .info = &info }, .value = value };
             data.pending_native = box;
             var instance: c.napi_value = null;

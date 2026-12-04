@@ -58,6 +58,16 @@ describe('out of memory on the JS thread releases what a call took', { skip: was
     await assertReleased(before)
   })
 
+  test('a type of the addon with napi_task_owned (1.23)', async () => {
+    const before = addon.liveJobs()
+    let outcomes = failEachAllocation(() => addon.ownedJobAsync('xyz', false, null))
+    assert.ok(outcomes.length > 1, 'no allocation failed')
+    for (const o of outcomes) await Promise.resolve(o.returned).catch(() => {})
+    assert.ok(await sawOutOfMemory(outcomes), 'no call ran out of memory')
+    outcomes = null
+    assert.equal(addon.liveJobs(), before)
+  })
+
   test('napi.ReadableStreamReader handed to a task', async () => {
     const stream = () => new ReadableStream({
       start(controller) {

@@ -199,7 +199,7 @@ WebAssembly targets (`wasm32-wasi` through emnapi, and
 | API | Notes |
 | --- | --- |
 | `napi.module(@This())` | Registers the pub declarations of the root file. Call once, in a `comptime` block. |
-| pub `fn` | Exported as a JS function. `snake_case` names become `camelCase`. |
+| pub `fn` | Exported as a JS function. `snake_case` names become `camelCase`; leading and trailing underscores are kept (from 1.23 a run of two or more leading ones too: `__napi_binding_target` is `__napiBindingTarget`, where it was `_NapiBindingTarget`). |
 | pub `struct` with fields and a pub fn | Exported as a class: `init` is the constructor, `deinit(self)` / `deinit(self, env)` the finalizer, pub fns are methods (static when they take no `self`), fields are properties (read-only if the type holds pointers, hidden if the name starts with `_`). |
 | pub plain `struct`, `enum`, `union(enum)` | Type-only: appear in the `.d.ts` as `interface` / string union / discriminated union. |
 | other pub values | Exported as constants. |
@@ -291,13 +291,13 @@ the failure path pays for it.
 | Caller's stack on async rejections (1.10; stable from 1.11) | A `napi.Async` promise records the JS frames of the call that starts it (an `Error` created then, formatted only on rejection); a rejection made as the task settles - a Zig error, or (natively) any error without frames of its own, such as one thrown by a result's `toNapi` - gets them (`Error: message` then the call's frames). Errors thrown by JS keep their stack. On WebAssembly only Zig errors of the work function get them (emnapi gives every error frames). Costs about 4.5 us per task on V8 in a loop of trivial tasks, so it is off by default; `pub const napi_async_stack_traces = true;` in the root turns it on. |
 | `napi.defineClass`, `napi.defineProperties`, `napi.Property`, `napi.bind` (1.10; stable from 1.11) | `defineClass(env, name, constructor, properties) !Value` (the constructor gets the new object as `napi.This`), `defineProperties(object, properties) !void`. `Property.method(key, func, data)`, `.accessor(key, get, set, data)` (`get`/`set` may be `null`), `.value(key, value)`, `.with(.{ .writable, .enumerable, .configurable, .static })`; keys are strings, `napi.Symbol`s or values. Functions convert like exports. With `data` a `*D` (from `bind`), each function takes it first (`*D` / `*const D`; a compile error otherwise); `null` binds nothing. `bind(env, value) !*D` moves a value into memory the env owns; `D.deinit(self)` / `deinit(self, env)` runs once at env teardown, never on GC (accessors and methods can outlive their class). Decl literals work in `&[_]napi.Property{ .method(...) }`; a chained `.with` needs `napi.Property.method(...).with(...)`. |
 | `napi_init` (1.10; stable from 1.11) | `pub fn napi_init(env: napi.Env, exports: napi.Value) void` / `!void` in the root runs once per env after the declarations are exported (an error fails the load). Not in the `.d.ts`. Another signature is a compile error. |
-| custom conversion hooks | `fromNapi(env, raw, arena)`, `toNapi(self, env)`, `napi_ts = .{ .literal = "..." }` on your own types; `napi_no_arena = true` promises that `fromNapi` never uses `arena` (so `napi.Function.call` may return the type) |
+| custom conversion hooks | `fromNapi(env, raw, arena)`, `toNapi(self, env)`, `napi_ts = .{ .literal = "..." }` on your own types; `napi_no_arena = true` promises that `fromNapi` never uses `arena` (so `napi.Function.call` may return the type). A conversion to JS consumes its value, whether it succeeds or fails: from 1.23 a struct, tuple, union, array or slice whose conversion fails part way releases the members it had not converted yet (those converted are JS values the GC collects), as a class instance, a `napi.Iterator` and a `napi.Async` result already did - so a `toNapi` that can fail must release what it owns on that path too. |
 
 ### Build API (`build.zig`)
 
 | API | Notes |
 | --- | --- |
-| `napi.addAddon(b, options)` | Options: `name`, `root_source_file`, `target`, `optimize`, `napi`, `imports`, `dts`, `napi_version`, `host_binding`, `link_libc`, `strip` |
+| `napi.addAddon(b, options)` | Options: `name`, `root_source_file`, `target`, `optimize`, `napi`, `imports`, `dts`, `napi_version`, `host_binding`, `link_libc`, `strip`. `link_libc` defaults to true, except on WebAssembly and (1.23) on Windows, where it is left to the addon: libc is linked when something the addon links needs it (a static library of C code built with `.link_libc = true`) - before, the default was `false` there and such a build failed until the addon set it. From 1.23 the `.d.ts` is generated from the addon's own module (`addon.module`), so imports, include paths, macros and C sources added to it after `addAddon` - a `b.addTranslateC(...)` module above all - are in the build that generates it too; before, it was a copy with only `options.imports`, and an addon whose declarations named a C type failed to build its declarations. |
 | `*Addon` | Fields `lib`, `module`, `napi_module`, `node_file`, `node_file_name`, `dts_file`, `dts_file_name`, `dts_step` (the run step that writes the declarations; it also stops the build, with the fix, when the root file does not call `napi.module(@This())`, #24); `install(b)`, `installTo(b, step, dir)` |
 | `HostBinding` | `.import` (default): the functions are imported by name and bound by the loader. On Windows they are delay-loaded (1.4; stable from 1.5): the addon imports nothing from its host, and each function is resolved on first use from the executable (`node.exe`, `bun.exe`, `deno.exe`, `electron.exe`, ...) or `node.dll` / `libnode.dll`, so import-bound addons load in Bun, Deno, Electron and renamed hosts; a function the host lacks fails when called, naming it. `.dynamic`: Node-API is located in the running process at load time (executable, `node.dll` / `libnode.dll`, module scan), so the addon works under any host executable name. The full test suite runs in both modes on Linux, macOS and Windows in CI, including loading from a renamed copy of the host. From 1.2 CI also loads the dynamically bound addon inside a real Electron (main, renderer and utility process) on all three systems, and from 1.5 the import-bound one too (delay-loaded from `electron.exe` on Windows). |
 | Modules | `napi`, and `napi-sys` importable from an addon as `@import("napi-sys")` (the module exists from 1.1; its contents are experimental, see below) |
@@ -547,11 +547,126 @@ const addon = await load({
 | `napi.Class(T)` (`define`, `defineIn`, `unwrap`, `wrapNew`, `existing`) | Escape hatch for manual class handling (`defineIn(env, Root)` is the naming-aware `define`, 1.3); the automatic path is the stable one. |
 | `napi.typegen` (`describe`, `render`, `declarations`, `SourceInfo`) | The generated `.d.ts` *content* for stable features is stable; this Zig API for producing it is not. |
 | `napi.convert` (`canConvert`, `problem`, `isSupported`, ...) | Introspection helpers used by the framework itself. |
+| Numeric enums: `pub const napi_enum = .numeric;` in an `enum` (1.23) | New, for napi-rs's `#[napi] enum`. The enum crosses as its integer values (both ways) instead of its names, is exported as an object of its values (`{ Nearest: 0, Triangle: 1 }`: read-only, enumerable properties) and is `export declare enum Name { A = 0, ... }` in the `.d.ts` (field docs included; an unexported one is a union of its numbers). A number that is no variant throws an `Error` with `code` `InvalidArg` and napi-rs's message ``value `5` does not match any variant of enum `Filter` ``; a non-number is a `TypeError`. A non-exhaustive enum (`_`) takes any integer of its tag type. Values must be safe integers (checked at compile time). `.string` is the default, string-union behaviour. |
+| `napi.Result(T)`, `napi.JsError` (1.23) | New: a result that is a value or a JS error with a message, an optional `code` and a class (`kind`: `.@"error"`, `.type_error`, `.range_error`) - napi-rs's `Error::new(Status::..., format!(...))`. Returned from an exported function it is `T` or a throw; as the result of a `napi.Async` task, `T` or a rejection, so a task can reject with a message it formats (`Result(T).failPrint(arena, code, fmt, args)`, `fail(code, message)`, or `.{ .err = .{ .message = m, .code = c, .kind = k } }`). `.d.ts`: `T`. `JsError.create(env)` / `throw(env)` for raw use; a `JsError` returned alone is an `Error` object, not a throw. A Zig error still rejects as before (`message` and `code` the error's name). |
+| `napi.TypedArrayAny` (1.23) | New: a typed array of any element type as a parameter (`Int8Array` ... `BigUint64Array`, `Float16Array`; not a `DataView` or `ArrayBuffer`: `TypeError: expected a typed array`). Fields `kind` (a `napi.TypedArrayAny.Kind`, named after the class), `bytes` (zero-copy, as `napi.TypedArray(T)`), `len` (elements), `raw`; `slice(T) ?[]T` is the elements when `T` fits the kind (`u8` for a `Uint8Array`, a `Buffer` or a `Uint8ClampedArray`), `null` otherwise; `is(env, raw)` tests a value. As a result it is `raw`, or a new array of `kind` over `bytes`. Written back on WebAssembly like the other views. `.d.ts`: the union of the classes. |
+| `napi_task_owned` hook (1.23: documented for an addon's own types) | `pub const napi_task_owned = true;` in a type with `pub fn deinit(self: *T) void` makes a value of it handed to `napi.Async(T).spawn(func, args)` the task's: `deinit` runs once the task is over - after the promise settled, or after an aborted task's work returned - or at once if the task cannot be made (out of memory; the promise rejects with `OutOfMemory`). `func` gets a copy and must not `deinit` it. napi-zig's `napi.Latch`, `napi.Channel` and `napi.ReadableStreamReader` use it; `deinit` runs on the JS thread but gets no `env` and may run while the env is torn down: it must not call Node-API. |
+| `napi-zig build` keeps a hand-written `.d.ts` (1.23) | `napi-zig build` (and `--watch`) writes the generated declarations over `index.d.ts` (or `--dts`) only when that file is missing or starts with `// This file is generated by napi-zig.` - the first line of every generated one; a file without it is the project's own, kept, with a note on the first build. The generated file stays in the build's output (`zig-out`). |
+| `Addon.addCpuVariant(b, options)`, `CpuVariantOptions` (1.23) | New: a file built again for another CPU of the addon's architecture and linked into it, for runtime CPU dispatch ("Runtime CPU dispatch" below; `examples/buffer`). The options and what the file sees (`@import("cpu_variant").name`) may change; napi-zig may grow a runtime check. |
 | `napiAbandon(self, env)` hook | Resource release for arguments of aborted calls and (1.13) for results of `napi.Async` tasks that a signal aborted before they were converted. |
 | Programmatic CLI API (`import { build } from '@hunghg255/napi-zig-cli'`) | Provided for build scripts; option names may be refined. |
 | `napi-zig new --wasm`, `--threads`, `--targets <list>`, `--no-ci`, `--package-manager <pm>` (1.19) | New: starting points for a project - the initial `napi.targets` (validated; the workflow's test matrix follows them), the WebAssembly targets with emnapi as development dependencies, `build:wasm` and `demo` scripts, `test/wasm.test.mjs` and a browser demo (`demo/`, served by `demo/serve.mjs`), no workflow, and the package manager the workflow and the printed steps use (`npm`, `pnpm`, `yarn`, `bun`). The default (no flag) generates what 1.18 did, apart from the workflow's changes since. The files generated and the flags' names may still change. Also `newProject({ targets, wasm, threads, ci, packageManager })` in the programmatic API. From 1.21 the generated workflow tests on Node.js 22 and 24 (not 20), builds and publishes with Node.js 24, publishes with npm trusted publishing (OIDC: each package must trust the workflow on npmjs.com; an `NPM_TOKEN` secret still works for the others), installs Corepack from npm for Yarn, and uses the current major versions of the actions. |
 | `darwin-universal` target id | The file format is standard; the loader lookup order may change. |
 | Target ids `linux-arm-gnueabihf`, `linux-riscv64-gnu`, `win32-ia32`, `freebsd-x64`, `android-arm64` (1.14) | New. `android-arm64` needs the Android NDK (`ANDROID_NDK_HOME`). CI runs the example suites as `arm-linux-gnueabihf` (under QEMU) and `x86-windows-gnu` binaries; the riscv64, FreeBSD and Android builds are only cross-compiled, not run. |
+
+## Zig toolchain notes
+
+Three traps of the Zig toolchain (0.17), met porting `@napi-rs/image` to
+napi-zig. They are not napi-zig's to fix, but an addon built with it meets
+them, mostly as results that differ from another build's or as failures on
+one platform only.
+
+**compiler_rt's math functions can replace glibc's.** Zig's compiler_rt
+defines weak `sinf`, `sin`, `cos`, `expf`, `exp`, `round`, ... (from
+musl). They stay out of the link until something pulls compiler_rt's
+objects in: any 128-bit integer division (`__udivti3`, `__divti3`: `u128 /
+u128`, `@divTrunc` or `%` on `i128`), or on aarch64 libc++'s `long double`
+code (`__lttf2` and the other 128-bit float helpers). Then those local
+definitions win over glibc's inside the addon - for Zig's `@sin` /
+`@exp` / `@round` too, which call libm - and results change in the last
+bit for some inputs (about 0.1% of them on aarch64 in the image port,
+enough to move a resized pixel by 1). Only Linux with glibc is affected:
+on macOS, Windows and musl the builtins already call the C library, or
+compiler_rt's is the C library's. What to do: avoid 128-bit division
+(divide in 64 bits when both operands fit, or a shift-and-subtract loop),
+and where results must match glibc bit for bit, look the function up at
+run time - `std.c.dlsym(null, "sinf")` (`RTLD_DEFAULT`: compiler_rt's
+copy is not in the dynamic symbol table) - and call it through a pointer.
+
+**`@alignOf(std.c.max_align_t)` is 8 on some 64-bit targets.** Zig derives
+it from `long double`, which is a `double` on aarch64-macos and on
+aarch64- and x86_64-windows-msvc, so it is 8 there, while `malloc`
+returns 16-byte aligned blocks (as on every other 64-bit target). An
+allocator over `malloc` that trusts it as the alignment `malloc`
+guarantees sends 16-byte requests (`u128`, `i128`, `@Vector`s, C++
+`alignas(16)`) down its "larger alignment" path - and where it has none
+(Windows: no `posix_memalign`, and `_aligned_malloc` needs its own free)
+they fail as `OutOfMemory`, on those targets only. Use 16 on 64-bit
+targets (`@max(@alignOf(std.c.max_align_t), 16)`), or `std.heap.c_allocator`
+/ `napi.allocator`, which handle any alignment.
+
+**`-m<feature>` C flags do not override the target's features.** Zig hands
+clang the target CPU's whole feature set explicitly (`baseline` unless the
+target says otherwise), and `-mavx2`, `-msse4.1`, ... in
+`addCSourceFiles(.flags)` do not override it when cross-compiling for a
+baseline CPU: files meant for AVX2 are built without it, or the build fails
+on their intrinsics. Pass the feature to clang's front end instead:
+`"-Xclang", "-target-feature", "-Xclang", "+avx2"` (one pair per feature,
+with the features it implies: `+sse4.1` needs `+sse2`, `+sse3`, `+ssse3`).
+Per-function `__attribute__((target("avx2")))` in C works as usual. For
+Zig code, which has no per-function target features, see "Runtime CPU
+dispatch" below.
+
+### Runtime CPU dispatch
+
+An addon is built for its target's baseline CPU (SSE2 on x86_64) so that
+it loads on every machine; AVX2 code has to be picked at run time, on
+CPUs that have it. Zig 0.17 has no per-function target features, and a
+module of the addon's compilation is compiled for the compilation's CPU
+whatever its own `target` says (its `builtin.cpu` follows the module, so
+`std.simd.suggestVectorLength` gives 8 lanes, but the machine code is
+built without AVX2), so each CPU level must be a compilation of its own.
+`addon.addCpuVariant(b, options)` (1.23, experimental) builds one: the
+file again, as an object for another CPU of the addon's architecture,
+linked into the addon. The file reads the variant's name from
+`@import("cpu_variant").name` and exports its functions under names that
+include it; the addon declares them `extern` and picks one.
+`examples/buffer` does this for a dot product (`src/kernel.zig`):
+
+```zig
+// build.zig
+const t = target.result;
+_ = addon.addCpuVariant(b, .{ .name = "baseline", .root_source_file = b.path("src/kernel.zig"),
+    .cpu = std.Target.Cpu.Model.baseline(t.cpu.arch, t.os) });
+if (t.cpu.arch == .x86_64)
+    _ = addon.addCpuVariant(b, .{ .name = "x86_64_v3", .root_source_file = b.path("src/kernel.zig"),
+        .cpu = &std.Target.x86.cpu.x86_64_v3 });
+
+// src/kernel.zig
+const variant = @import("cpu_variant");
+fn dot(a: [*]const f32, b: [*]const f32, len: usize) callconv(.c) f64 { ... }
+comptime {
+    @export(&dot, .{ .name = "dot_" ++ variant.name, .visibility = .hidden });
+}
+
+// src/lib.zig
+extern fn dot_baseline(a: [*]const f32, b: [*]const f32, len: usize) f64;
+const dot_x86_64_v3 = if (builtin.cpu.arch == .x86_64) struct {
+    extern fn dot_x86_64_v3(a: [*]const f32, b: [*]const f32, len: usize) f64;
+}.dot_x86_64_v3 else dot_baseline;
+```
+
+`options`: `name` (letters, digits, `_`), `root_source_file`, `cpu` (a
+`std.Target.Cpu.Model`; null: the addon's own CPU - which is the build
+machine's with `-Dcpu=native`, hence `Model.baseline` above),
+`cpu_features_add`, `imports`. It returns the object's compile step, or
+null - building nothing - when `cpu` is a CPU of another architecture.
+The object has the addon's optimize mode and is position-independent. A
+file can be built as any number of variants, but the addon cannot import
+it (it imports `cpu_variant`, which only a variant has): code both use
+goes in a third file, which each imports.
+
+The check is the addon's: on x86_64 the example asks `cpuid` once (leaf 1
+for FMA, MOVBE, F16C, AVX and OSXSAVE, `xgetbv` for the OS saving the YMM
+registers, leaf 7 for AVX2, BMI1 and BMI2, leaf 0x80000001 for LZCNT) and
+keeps the answer - in a virtual machine each `cpuid` traps to the
+hypervisor (about 40 us). On aarch64 NEON is the baseline already;
+`getauxval(AT_HWCAP)` (Linux) or `sysctlbyname("hw.optional.arm.FEAT_...")`
+(macOS) tell the extensions above it. napi-zig has no runtime helper for
+it: `std.zig.system`'s detection is not public in Zig 0.17, and which
+levels are worth building is the addon's choice. Measured in
+`bench/README.md` (`zig build bench-cpu-dispatch`): 1.2-1.3x for the
+dot product while the data is in the caches.
 
 ## Runtimes
 
