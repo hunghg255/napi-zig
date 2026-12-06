@@ -43,3 +43,11 @@ test('explicit bounds override the module\'s', { skip: !load && 'emnapi is not i
   // ...a smaller initial size is not: what the loader had to get right.
   assert.throws(() => load(wasmPath, { initialMemory: 16 << 20 }), WebAssembly.LinkError)
 })
+
+test('freed memory serves other sizes', { skip: !load && 'emnapi is not installed (npm install at the repository root)' }, () => {
+  process.removeAllListeners('warning')
+  // A free 16 MiB block is cut into 1 MiB ones: the memory does not grow.
+  assert.equal(load(wasmPath).heapSplitGrowth(), 0)
+  // At the maximum, freed 1 MiB blocks are put back together for 16 MiB.
+  assert.equal(load(wasmPath, { maxMemory: 96 << 20 }).heapRefill(1024, 16384), true)
+})

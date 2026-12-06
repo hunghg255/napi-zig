@@ -5,6 +5,19 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
+## [Unreleased]
+
+### Fixed
+
+- **WebAssembly with threads: freed memory serves other sizes.** The
+  heap used to reuse a freed block only for its own power-of-two size,
+  so a workload that moved from one size to another (images of different
+  sizes, say) kept growing the memory and could run out with most of it
+  free. A size with no free block is now cut out of the smallest larger
+  free block, and when the memory is at its maximum, adjacent free blocks
+  are put back together before an allocation fails. Nothing changes
+  while a block of the right size is free.
+
 ## [1.23.0]
 
 What porting `@napi-rs/image` to napi-zig asked for.
