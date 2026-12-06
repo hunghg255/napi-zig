@@ -30,7 +30,7 @@ every target.
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon
 cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.23.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.24.0
 npm install
 ```
 
@@ -247,7 +247,7 @@ The CLI only drives `zig build`. To add an addon to an existing Zig
 project, fetch the package and call `addAddon` from `build.zig`:
 
 ```sh
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.23.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.24.0
 ```
 
 ```zig
