@@ -90,13 +90,15 @@ describe('results of tasks aborted after their work ran', () => {
     // Two blobs and one buffer per task: all released.
     assert.equal(addon.liveBlobs(), blobsBefore)
     // A leak would be five blocks per task (two per blob, one buffer).
-    // Natively the count is back exactly where it was; on threaded
+    // Natively the count does not grow: it can fall, when the collector
+    // finalizes garbage from earlier tests during the rounds (Bun does,
+    // by a few dozen blocks), but not rise. On threaded
     // WebAssembly memory kept for reuse comes and goes by a few dozen
     // blocks between rounds, so there allow less than one block per
     // aborted task (100 over the five rounds).
     const grown = addon.liveAllocations() - allocationsBefore
     if (wasm) assert.ok(grown < 20 * rounds, `live allocations grew by ${grown}`)
-    else assert.equal(grown, 0)
+    else assert.ok(grown <= 0, `live allocations grew by ${grown}`)
     assert.equal(addon.blobSize(kept.blob), 16) // (kept alive until here)
   })
 })
