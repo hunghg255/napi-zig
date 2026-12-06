@@ -106,7 +106,7 @@ xem [docs/API.md](docs/API.md#supported-versions)).
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon
 cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.23.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.24.0
 npm install
 npm run build        # -> my-addon.<platform>.node + index.d.ts
 npm test
@@ -122,7 +122,7 @@ nghiệm; xem [cli/README.md](cli/README.md#starting-points)).
 ### Tự cấu hình
 
 ```sh
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.23.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.24.0
 ```
 
 `build.zig`:
@@ -1256,6 +1256,10 @@ và bản trình duyệt của gói wasm. Lịch sử thay đổi:
 
 ## Lộ trình
 
+1.24: heap WebAssembly có thread dùng lại vùng nhớ đã giải phóng cho
+kích thước khác (cắt từ khối lớn hơn, gộp các khối liền nhau khi bộ nhớ chạm
+mức tối đa).
+
 1.23, từ việc port `@napi-rs/image`: enum dạng số
 (`napi_enum = .numeric`), `napi.Result` / `napi.JsError` (reject với message
 và code tuỳ chọn), `napi.TypedArrayAny`, `Addon.addCpuVariant` cho dispatch
@@ -1557,7 +1561,7 @@ Quick start:
 
 ```sh
 npx @hunghg255/napi-zig-cli new my-addon && cd my-addon
-zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.23.0
+zig fetch --save=napi git+https://github.com/hunghg255/napi-zig#v1.24.0
 npm install && npm run build && npm test
 ```
 
@@ -1661,7 +1665,11 @@ are copies (written back when the call returns), Node-API errors name only
 the status, and each load is a separate instance (see
 [docs/API.md](docs/API.md#webassembly)).
 
-**Roadmap.** Done in 1.23, from porting `@napi-rs/image`: numeric
+**Roadmap.** Done in 1.24: the WebAssembly threads heap reuses freed
+memory for other sizes (cut out of larger free blocks, and adjacent free
+blocks merged when the memory is at its maximum).
+
+Done in 1.23, from porting `@napi-rs/image`: numeric
 enums, `napi.Result` / `napi.JsError`, `napi.TypedArrayAny` and
 `Addon.addCpuVariant` (all experimental); `napi_task_owned` documented
 for an addon's own types; Zig toolchain notes; a run of leading
