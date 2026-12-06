@@ -13,6 +13,38 @@ pub fn greet(alloc: std.mem.Allocator, name: []const u8) ![]u8 {
     return std.fmt.allocPrint(alloc, "Hello, {s}!", .{name});
 }
 
+// --- The heap: freed memory serves other sizes -------------------------------
+
+const heap = napi.wasm_heap.allocator;
+
+/// Frees a 16 MiB block, then takes sixteen 1 MiB blocks: the pages the
+/// memory grew by meanwhile (0 when they are cut out of the freed block).
+pub fn heapSplitGrowth() !u32 {
+    const big = try heap.alloc(u8, 16 << 20);
+    heap.free(big);
+    const before = @wasmMemorySize(0);
+    var blocks: [16][]u8 = undefined;
+    for (&blocks) |*block| block.* = try heap.alloc(u8, 1 << 20);
+    const grown: u32 = @intCast(@wasmMemorySize(0) - before);
+    for (blocks) |block| heap.free(block);
+    return grown;
+}
+
+/// Fills the memory up to its maximum with `small_kib` blocks, frees them
+/// all, then asks for one `big_kib` block: whether it got one (adjacent
+/// free blocks put back together).
+pub fn heapRefill(small_kib: u32, big_kib: u32) bool {
+    var blocks: [4096][]u8 = undefined;
+    var count: usize = 0;
+    while (count < blocks.len) : (count += 1) {
+        blocks[count] = heap.alloc(u8, @as(usize, small_kib) << 10) catch break;
+    }
+    for (blocks[0..count]) |block| heap.free(block);
+    const big = heap.alloc(u8, @as(usize, big_kib) << 10) catch return false;
+    heap.free(big);
+    return true;
+}
+
 // --- Async: a bounded thread pool ----------------------------------------------
 
 /// `Async` tasks run on at most this many threads; the rest wait in a queue.

@@ -10,6 +10,15 @@
 //! ones take a power-of-two number of pages. Freed blocks go back to the
 //! free list of their class and are reused; memory is never returned to the
 //! engine, which WebAssembly cannot do anyway.
+//!
+//! Free large blocks also serve the other classes, so that what a workload
+//! frees at one size is not lost to the next at another: a block missing
+//! from its class is cut out of the smallest larger free block (the rest
+//! going back to the lists, one block per class in between), and when the
+//! memory cannot grow any more, adjacent free blocks are put back together
+//! (and cut again into the largest power-of-two blocks each run holds)
+//! before the allocation fails. Neither costs anything while a block of
+//! the right class is free, which is the common case.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -68,7 +77,7 @@ fn alloc(_: *anyopaque, len: usize, alignment: Alignment, _: usize) ?[*]u8 {
             return @ptrFromInt(address);
         }
         if (small_next[class] == small_end[class]) {
-            const page = growPages(1);
+            const page = takePages(0);
             if (page == 0) return null;
             small_next[class] = page;
             small_end[class] = page + page_size;
@@ -80,13 +89,125 @@ fn alloc(_: *anyopaque, len: usize, alignment: Alignment, _: usize) ?[*]u8 {
 
     const class = shift - page_shift;
     if (class >= large_classes) return null;
-    if (large_free[class] != 0) {
-        const address = large_free[class];
-        large_free[class] = @as(*usize, @ptrFromInt(address)).*;
-        return @ptrFromInt(address);
-    }
-    const address = growPages(@as(usize, 1) << @intCast(class));
+    const address = takePages(class);
     return if (address == 0) null else @ptrFromInt(address);
+}
+
+/// A block of 2^class pages: a free one, cut out of a larger free one, new
+/// memory, or (the memory at its maximum) one that adjacent free blocks
+/// make. 0 if there is none. Called with the lock held.
+fn takePages(class: usize) usize {
+    var address = takeFree(class);
+    if (address != 0) return address;
+    address = growPages(@as(usize, 1) << @intCast(class));
+    if (address != 0) return address;
+    coalesce();
+    return takeFree(class);
+}
+
+fn push(class: usize, address: usize) void {
+    @as(*usize, @ptrFromInt(address)).* = large_free[class];
+    large_free[class] = address;
+}
+
+fn pop(class: usize) usize {
+    const address = large_free[class];
+    if (address != 0) large_free[class] = @as(*usize, @ptrFromInt(address)).*;
+    return address;
+}
+
+/// A free block of 2^class pages, cut out of the smallest larger one if
+/// its own list is empty: the block keeps the first 2^class pages, and the
+/// rest goes back as one block of each class from `class` up.
+fn takeFree(class: usize) usize {
+    const own = pop(class);
+    if (own != 0) return own;
+    for (class + 1..large_classes) |from| {
+        const address = pop(from);
+        if (address == 0) continue;
+        for (class..from) |c| push(c, address + (@as(usize, page_size) << @intCast(c)));
+        return address;
+    }
+    return 0;
+}
+
+/// Puts adjacent free large blocks back together: every free block, in
+/// address order, joined to its neighbours, and each run cut again into
+/// the largest power-of-two blocks it holds.
+fn coalesce() void {
+    // One list of every free block, its length in its second word.
+    var list: usize = 0;
+    for (&large_free, 0..) |*head, class| {
+        var address = head.*;
+        while (address != 0) {
+            const words: *[2]usize = @ptrFromInt(address);
+            const next = words[0];
+            words.* = .{ list, @as(usize, page_size) << @intCast(class) };
+            list = address;
+            address = next;
+        }
+        head.* = 0;
+    }
+    var address = sortByAddress(list);
+    while (address != 0) {
+        const start = address;
+        var end = address;
+        while (address != 0 and address == end) {
+            const words: *[2]usize = @ptrFromInt(address);
+            end += words[1];
+            address = words[0];
+        }
+        var at = start;
+        while (at < end) {
+            const class = @min(std.math.log2_int(usize, (end - at) / page_size), large_classes - 1);
+            push(class, at);
+            at += @as(usize, page_size) << @intCast(class);
+        }
+    }
+}
+
+/// Merge sort of a list linked through each block's first word.
+fn sortByAddress(list: usize) usize {
+    var head = list;
+    var width: usize = 1;
+    while (true) : (width *= 2) {
+        var merges: usize = 0;
+        var tail: usize = 0;
+        var p = head;
+        head = 0;
+        while (p != 0) {
+            merges += 1;
+            var q = p;
+            var p_len: usize = 0;
+            while (p_len < width and q != 0) : (p_len += 1) q = nextOf(q);
+            var q_len: usize = width;
+            while (p_len > 0 or (q_len > 0 and q != 0)) {
+                var take: usize = undefined;
+                if (p_len == 0) {
+                    take = q;
+                    q = nextOf(q);
+                    q_len -= 1;
+                } else if (q_len == 0 or q == 0 or p < q) {
+                    take = p;
+                    p = nextOf(p);
+                    p_len -= 1;
+                } else {
+                    take = q;
+                    q = nextOf(q);
+                    q_len -= 1;
+                }
+                if (tail == 0) head = take else @as(*usize, @ptrFromInt(tail)).* = take;
+                tail = take;
+            }
+            p = q;
+        }
+        if (tail != 0) @as(*usize, @ptrFromInt(tail)).* = 0;
+        if (merges <= 1) return head;
+    }
+}
+
+fn nextOf(address: usize) usize {
+    return @as(*const usize, @ptrFromInt(address)).*;
 }
 
 /// A block can change length in place as long as it stays in its slot.
