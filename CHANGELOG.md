@@ -5,6 +5,17 @@ All notable changes to napi-zig are recorded here. The format follows
 follows [Semantic Versioning](https://semver.org/). `docs/API.md` defines
 what the version number covers.
 
+## [Unreleased]
+
+### Documentation
+
+- **Performance on WebAssembly**: a new section of the guide on what makes
+  an addon slow there and fast natively. Above all, emnapi copies the whole
+  `ArrayBuffer` behind a buffer argument on every call, so many calls with
+  small views of one big buffer are quadratic. The buffer example has the
+  way around it (`sumRanges`: one call, with offsets), and the `lib.zig` of
+  a new project points to the guide.
+
 ## [1.24.0]
 
 ### Fixed

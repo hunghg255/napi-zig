@@ -62,6 +62,21 @@ pub fn sumBytes(input: napi.Buffer) u32 {
     return total;
 }
 
+/// Sums pieces of a buffer in one call: `ranges` holds an offset and a
+/// length for each. On WebAssembly a call per piece would copy the whole
+/// `ArrayBuffer` behind the piece every time.
+pub fn sumRanges(alloc: std.mem.Allocator, input: napi.Buffer, ranges: napi.TypedArray(u32)) !napi.TypedArray(u32) {
+    const sums = try alloc.alloc(u32, ranges.data.len / 2);
+    for (sums, 0..) |*sum, i| {
+        const start = ranges.data[2 * i];
+        const len = ranges.data[2 * i + 1];
+        if (start > input.data.len or len > input.data.len - start) return error.RangeOutOfBounds;
+        sum.* = 0;
+        for (input.data[start..][0..len]) |byte| sum.* +%= byte;
+    }
+    return .{ .data = sums };
+}
+
 pub fn arrayBufferLength(buffer: napi.ArrayBuffer) usize {
     return buffer.data.len;
 }

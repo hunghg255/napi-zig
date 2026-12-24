@@ -1247,7 +1247,9 @@ và bản trình duyệt của gói wasm. Lịch sử thay đổi:
   trình duyệt chỉ tối giản: addon đọc/ghi file cần truyền một WASI đầy đủ (`load({ wasi })`).
 - WebAssembly (emnapi): bản đơn luồng không có `Async`/`ThreadsafeFunction`/stream; buffer
   truyền vào là bản copy trong bộ nhớ wasm (napi-zig chép lại phần đã ghi khi hàm trả về, nhưng
-  không đồng bộ về sau); lỗi Node-API chỉ báo mã trạng thái; mỗi lần `load()` là một instance
+  không đồng bộ về sau). Truyền một `subarray` nhỏ của buffer lớn thì mỗi lần gọi emnapi vẫn chép
+  **cả** `ArrayBuffer` phía sau: đừng gọi trong vòng lặp, hãy truyền buffer một lần kèm mảng offset
+  ([cách làm](website/guide/buffers.md#small-pieces-of-a-big-buffer)). Lỗi Node-API chỉ báo mã trạng thái; mỗi lần `load()` là một instance
   riêng (worker không chia sẻ biến toàn cục Zig). Danh sách đầy đủ: [docs/API.md](docs/API.md#webassembly).
 - Electron: renderer chỉ `require` được addon khi `nodeIntegration: true`,
   `contextIsolation: false`, `sandbox: false`; nên nạp addon ở main/utility process.

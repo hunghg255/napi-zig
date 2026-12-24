@@ -52,6 +52,15 @@ describe('binary data', () => {
     assert.throws(() => addon.sumBytes([1, 2, 3]), { name: 'TypeError', message: /expected a Buffer or Uint8Array/ })
   })
 
+  test('many pieces of a buffer in one call', () => {
+    const buf = Buffer.from([1, 2, 3, 4, 5])
+    assert.deepEqual([...addon.sumRanges(buf, new Uint32Array([0, 2, 1, 3, 5, 0]))], [3, 9, 0])
+    assert.deepEqual([...addon.sumRanges(buf, new Uint32Array(0))], [])
+    for (const range of [[4, 2], [6, 0], [1, 0xffffffff]]) {
+      assert.throws(() => addon.sumRanges(buf, new Uint32Array(range)), /RangeOutOfBounds/)
+    }
+  })
+
   test('typed arrays', () => {
     assert.equal(addon.sumFloat64(new Float64Array([1.5, 2.5])), 4)
     assert.throws(() => addon.sumFloat64(new Float32Array(1)), { name: 'TypeError', message: /expected a Float64Array/ })
