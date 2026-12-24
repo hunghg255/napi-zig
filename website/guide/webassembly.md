@@ -309,12 +309,38 @@ They are the reference loaders the CLI's loaders are generated from.
   `wasm_max_memory` in `addAddon`; 32 MiB / 1 GiB by default). The loaders
   read them from the module.
 
+## Performance
+
+An addon that is fast natively is not always fast here. In the order in
+which it usually matters:
+
+1. **Few calls, much work in each.** A call without a buffer costs about
+   0.4 µs, a buffer argument about 20 µs plus a copy of the whole
+   `ArrayBuffer` behind it. Never call in a loop over small views of one big
+   buffer: pass it once with [offsets](/guide/buffers#small-pieces-of-a-big-buffer),
+   and leave work on a few bytes to JavaScript.
+2. **`fast` or `small`.** The CLI builds `fast` by default. `small` makes
+   the module smaller, but there `std.mem.readInt` and `writeInt` read and
+   write one byte at a time: a hash that reads 8 bytes at a time took 2.5
+   times as long. In a hot loop, load through a pointer instead:
+
+   ```zig
+   // `bytes.len >= 8`; the value has the target's byte order (little-endian on wasm).
+   const word = @as(*align(1) const u64, @ptrCast(bytes.ptr)).*;
+   ```
+3. **`@Vector` without SIMD is emulated.** `wasm32-wasi` does not include
+   `simd128`. With `zig build`, `-Dcpu=baseline+simd128+bulk_memory` turns it
+   on, and the module then needs an engine that has SIMD. Without it, a loop
+   over `u64` words can be faster than one over vectors.
+4. **Measure the wasm build too.** Run the benchmarks and a large input
+   through both builds: none of the above shows in a native run.
+
 ## Limitations
 
 | | |
 | --- | --- |
 | Single-threaded `wasm32-wasi` | no `std.Thread`, `Async`, `ThreadsafeFunction`, `spawnDetached`, `spawnOnPool` or streams; use the threaded target |
-| Buffers are copies | native code gets a copy of a JS buffer's contents; what a call writes is copied back when it returns, but not later writes on either side |
+| Buffers are copies | native code gets a copy of a JS buffer's contents; what a call writes is copied back when it returns, but not later writes on either side. For a view, the whole `ArrayBuffer` behind it is copied on every call ([how to avoid it](/guide/buffers#small-pieces-of-a-big-buffer)) |
 | Error messages | a failed Node-API call reports only its status (`Node-API call failed (napi_invalid_arg)`) |
 | Instances | each `load()` is an instance with its own memory: a worker that loads the addon shares no Zig globals with the main thread |
 | Browsers | the threaded module needs a cross-origin isolated page and a Web Worker; `napi.Buffer` results need a `Buffer` polyfill |

@@ -2,7 +2,8 @@
 
 Binary data is where native code pays off. napi-zig hands Zig a **zero-copy
 slice** of a JS buffer with a single Node-API call, so a function over a
-64 KiB buffer is all loop. Examples come from
+64 KiB buffer is all loop. (Native builds: on WebAssembly a buffer argument
+is [copied](#on-webassembly), and how you pass it matters.) Examples come from
 [`examples/buffer`](https://github.com/hunghg255/napi-zig/blob/main/examples/buffer/src/lib.zig).
 
 | Zig | JS | As a parameter | As a result |
@@ -174,3 +175,45 @@ memory. napi-zig copies what a call wrote back into the JS buffer when the
 call returns, but a pointer kept past the call sees no later JS writes. In a
 browser, `napi.Buffer` results need a `Buffer` polyfill; typed arrays work
 as they are. See [WebAssembly](/guide/webassembly).
+
+### Small pieces of a big buffer
+
+emnapi copies the **whole `ArrayBuffer`** behind a view, on every call, even
+when the view is a few bytes of it. A loop that hands an addon small
+`subarray`s of one big buffer is instant natively and quadratic on
+WebAssembly. With 64-byte pieces of a 16 MiB buffer (Node.js 22, x64; rounded):
+
+| | Native | WebAssembly |
+| --- | --- | --- |
+| `f(big.subarray(a, b))` | 0.1 µs | 700-1400 µs |
+| `f(Uint8Array.prototype.slice.call(big, a, b))` | 1 µs | 25 µs |
+| 1000 pieces in one call, as below | 0.4 µs | 2800 µs in all |
+
+So pass the big buffer once, and the pieces as offsets:
+
+```zig
+/// Sums pieces of a buffer in one call: `ranges` holds an offset and a
+/// length for each. On WebAssembly a call per piece would copy the whole
+/// `ArrayBuffer` behind the piece every time.
+pub fn sumRanges(alloc: std.mem.Allocator, input: napi.Buffer, ranges: napi.TypedArray(u32)) !napi.TypedArray(u32) {
+    const sums = try alloc.alloc(u32, ranges.data.len / 2);
+    for (sums, 0..) |*sum, i| {
+        const start = ranges.data[2 * i];
+        const len = ranges.data[2 * i + 1];
+        if (start > input.data.len or len > input.data.len - start) return error.RangeOutOfBounds;
+        sum.* = 0;
+        for (input.data[start..][0..len]) |byte| sum.* +%= byte;
+    }
+    return .{ .data = sums };
+}
+```
+
+```js
+addon.sumRanges(big, new Uint32Array([0, 64, 4096, 128])) // two sums
+```
+
+Where a call per piece cannot be avoided, copy the piece first with
+`Uint8Array.prototype.slice.call(view)`. Two methods look like a copy and
+are not: `Buffer.prototype.slice` is a view, and a small `Buffer.from(...)`
+is a view of Node.js's shared pool. The call then works on the copy: what it
+writes there does not reach the big buffer.

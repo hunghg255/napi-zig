@@ -13,6 +13,10 @@ const convert = @import("../convert/convert.zig");
 /// As a parameter, `data` is a zero-copy view of the JS memory: it is valid
 /// for the duration of the call only (copy it before handing it to another
 /// thread). As a return value, `data` is copied into a new `Buffer`.
+///
+/// On WebAssembly `data` is a copy, and emnapi makes it by copying the whole
+/// `ArrayBuffer` behind the view on every call: take a big buffer once, with
+/// offsets, rather than in many small pieces.
 pub const Buffer = struct {
     data: []u8,
 

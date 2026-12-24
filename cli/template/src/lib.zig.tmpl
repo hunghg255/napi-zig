@@ -1,3 +1,8 @@
+//! The functions JavaScript sees. Prefer few calls that do much work to many
+//! small ones, above all with buffers: on WebAssembly each call copies the
+//! whole `ArrayBuffer` behind a `napi.Buffer` or typed array argument.
+//! https://hunghg255.github.io/napi-zig/guide/webassembly#performance
+
 const std = @import("std");
 const napi = @import("napi");
 
